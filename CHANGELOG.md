@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.1] - 2026-11-27 — Consent Revocation Cleanup & Hosts Recovery Fixes
+### Fixed
+- **Critical Consent Revocation Fix:** `WebsiteBlockingCoordinator` and `HostsWebsiteBlockerService.RestoreNetworkSettingsAsync` now allow removing existing `# BEGIN/END REGAIN MANAGED BLOCKS` entries unconditionally when website-blocking consent is revoked, while still blocking any future `ApplyBlocklistAsync` calls without explicit consent.
+- **Loud Elevation Reporting:** If consent is revoked or a session/schedule expires while running without Administrator privileges and managed hosts entries remain, Regain refuses to claim cleanup succeeded, marks stale entries in the Blocker summary, and prompts the user to restart with UAC elevation.
+- **Hosts Safety Guards:** Added an unclosed-marker safety check in `HostsBlockFormatter.StripManagedSection` so trailing user hosts entries are never deleted if `# END REGAIN MANAGED BLOCKS` is missing, skipped redundant file writes when content is unchanged, and reported failed DNS cache flushes explicitly.
+
+### Added
+- Added automated tests covering consent revocation with and without Admin privileges, restart recovery after expired sessions/schedules and revoked consent, repeated apply/restore idempotency, baseline backup preservation, and unclosed-marker safety.
+
 ## [0.4.0] - 2026-11-27 — Reliability, Strict Lock, UAC & Performance Hardening
 ### Fixed
 - Hardened Strict Lock in `FocusTimerEngine` and `MainViewModel` so `Pause` and manual `Take a Break` cannot be used to bypass an active locked focus session.

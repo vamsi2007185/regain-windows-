@@ -20,58 +20,74 @@ public sealed class WindowsImplementationTests : IDisposable
     }
 
     [Fact]
-    public async Task HostsWebsiteBlockerService_EnforcesConsentAdminBackupRestoreAndErrorSafety()
+    public async Task HostsWebsiteBlockerService_RepeatedApplyRestoreBackupAndConsentRevocation_AreSafe()
     {
-        const string initialHosts = "# User header\r\n127.0.0.1 localhost\r\n10.20.30.40 internal.dev\r\n";
+        const string initialHosts = "# User header\r\n127.0.0.1 localhost\r\n10.20.30.40 internal.dev\r\n# Footer\r\n192.168.1.10 printer.local\r\n";
         await File.WriteAllTextAsync(_hostsPath, initialHosts);
 
-        // 1. No consent -> refuses to touch file
+        // 1. Apply without admin -> refuses cleanly, hosts untouched
         var nonAdminService = new HostsWebsiteBlockerService(_hostsPath, _backupPath, () => false, _ => Task.FromResult(true));
-        var noConsent = await nonAdminService.ApplyBlocklistAsync(["instagram.com"], hasExplicitUserConsent: false);
-        Assert.False(noConsent.Succeeded);
-        Assert.True(noConsent.RequiresUserConsent);
-        Assert.Equal(initialHosts, await File.ReadAllTextAsync(_hostsPath));
-
-        // 2. Consent granted, not admin -> refuses cleanly
-        var noAdmin = await nonAdminService.ApplyBlocklistAsync(["instagram.com"], hasExplicitUserConsent: true);
+        var noAdmin = await nonAdminService.ApplyBlocklistAsync(["instagram.com"]);
         Assert.False(noAdmin.Succeeded);
         Assert.True(noAdmin.RequiresElevation);
         Assert.Equal(initialHosts, await File.ReadAllTextAsync(_hostsPath));
 
-        // 3. Consent + Admin, DNS flush fails -> still succeeds safely, creates backup, preserves custom entries
+        // 2. Apply with admin + failed DNS flush -> reports DNS failure warning, creates backup once
         var adminServiceDnsFail = new HostsWebsiteBlockerService(_hostsPath, _backupPath, () => true, _ => Task.FromResult(false));
-        var applied = await adminServiceDnsFail.ApplyBlocklistAsync(["instagram.com", "reddit.com"], hasExplicitUserConsent: true);
-        Assert.True(applied.Succeeded);
-        Assert.Contains("DNS flush skipped", applied.Message);
+        var applied1 = await adminServiceDnsFail.ApplyBlocklistAsync(["instagram.com", "reddit.com"]);
+        Assert.True(applied1.Succeeded);
+        Assert.Contains("DNS cache flush failed or was skipped", applied1.Message);
         Assert.True(File.Exists(_backupPath));
         Assert.Equal(initialHosts, await File.ReadAllTextAsync(_backupPath));
-        Assert.True(adminServiceDnsFail.HasManagedEntries());
-        Assert.Equal(["instagram.com", "reddit.com"], adminServiceDnsFail.GetManagedDomains());
-        Assert.Contains("10.20.30.40 internal.dev", await File.ReadAllTextAsync(_hostsPath));
 
-        // 4. Read-only hosts write failure handled gracefully without throwing
+        // 3. Repeated apply with updated domain must NOT overwrite original baseline backup and keeps unrelated lines
+        var applied2 = await adminServiceDnsFail.ApplyBlocklistAsync(["instagram.com", "tiktok.com"]);
+        Assert.True(applied2.Succeeded);
+        Assert.Equal(initialHosts, await File.ReadAllTextAsync(_backupPath));
+        var contentAfter2 = await File.ReadAllTextAsync(_hostsPath);
+        Assert.Contains("10.20.30.40 internal.dev", contentAfter2);
+        Assert.Contains("192.168.1.10 printer.local", contentAfter2);
+        Assert.Equal(["instagram.com", "tiktok.com"], adminServiceDnsFail.GetManagedDomains());
+
+        // 4. Read-only hosts write failure during restore is handled safely without corrupting hosts
         File.SetAttributes(_hostsPath, FileAttributes.ReadOnly);
         try
         {
-            var failedRestore = await adminServiceDnsFail.RestoreNetworkSettingsAsync(hasExplicitUserConsent: true);
+            var failedRestore = await adminServiceDnsFail.RestoreNetworkSettingsAsync();
             Assert.False(failedRestore.Succeeded);
             Assert.True(failedRestore.RequiresElevation);
+            Assert.Equal(contentAfter2, await File.ReadAllTextAsync(_hostsPath));
         }
         finally
         {
             File.SetAttributes(_hostsPath, FileAttributes.Normal);
         }
 
-        // 5. Clean restore removes only Regain entries and preserves unrelated lines
+        // 5. Restore works unconditionally even after consent is revoked (no consent parameter required for cleanup)
         var adminServiceDnsOk = new HostsWebsiteBlockerService(_hostsPath, _backupPath, () => true, _ => Task.FromResult(true));
-        var restored = await adminServiceDnsOk.RestoreNetworkSettingsAsync(hasExplicitUserConsent: true);
-        Assert.True(restored.Succeeded);
-        Assert.Contains("DNS cache flushed", restored.Message);
+        var restored1 = await adminServiceDnsOk.RestoreNetworkSettingsAsync();
+        Assert.True(restored1.Succeeded);
+        Assert.Contains("DNS cache flushed", restored1.Message);
         Assert.False(adminServiceDnsOk.HasManagedEntries());
+
+        // 6. Repeated restore is idempotent and preserves all original user lines
+        var restored2 = await adminServiceDnsOk.RestoreNetworkSettingsAsync();
+        Assert.True(restored2.Succeeded);
         var finalHosts = await File.ReadAllTextAsync(_hostsPath);
         Assert.DoesNotContain("instagram.com", finalHosts);
+        Assert.DoesNotContain("tiktok.com", finalHosts);
         Assert.Contains("10.20.30.40 internal.dev", finalHosts);
+        Assert.Contains("192.168.1.10 printer.local", finalHosts);
         Assert.Contains("# User header", finalHosts);
+    }
+
+    [Fact]
+    public void HostsBlockFormatter_DoesNotDeleteUserLinesWhenEndMarkerIsMissing()
+    {
+        const string corruptedHosts = "127.0.0.1 localhost\r\n# BEGIN REGAIN MANAGED BLOCKS\r\n10.0.0.99 user-must-survive.local\r\n";
+        var stripped = HostsBlockFormatter.StripManagedSection(corruptedHosts);
+        Assert.DoesNotContain(HostsBlockFormatter.BeginMarker, stripped);
+        Assert.Contains("10.0.0.99 user-must-survive.local", stripped);
     }
 
     [Fact]

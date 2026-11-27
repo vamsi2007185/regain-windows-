@@ -2,7 +2,7 @@
 
 A native Windows desktop productivity, focus timer, and digital wellbeing application built with **C#**, **.NET 10**, **WPF (MVVM)**, and **SQLite**, inspired by the Android app **Regain** (EpowerX Labs).
 
-## Current Status — Version 0.4.0 (Reliability, Strict Lock, UAC & Performance Hardening)
+## Current Status — Version 0.4.1 (Consent Revocation Cleanup & Hosts Safety Fix)
 
 ### Core Focus & Dashboard
 - **Starry-Night WPF Dashboard:** Twinkling `StarfieldCanvas` (automatically pauses animation when minimized/hidden), responsive `CircularProgressRing`, mood-reactive **Rega** companion, smooth tab transitions, and active bottom navigation across `Focus`, `Blocker`, `Schedules`, `History`, and `Settings`.

@@ -23,6 +23,6 @@
 - **Milestone 1 (Completed — v0.1.0):** Core timer engine, SQLite persistence, starry-night dashboard, Rega mascot, tray support.
 - **Milestone 1.5 (Completed — v0.2.0):** Bug fixes, dashboard visual polish, blocking architecture & safety guards.
 - **Milestone 2 (Completed — v0.3.0):** Event-driven Win32 foreground blocking, shield overlay, Allow Once cooldown & close detection, consent/admin-gated hosts blocking & DNS flush.
-- **Milestone 2.5 Reliability & Hardening (Completed — v0.4.0):** Strict Lock Pause/Break bypass fixes, early-exit confirmation, UAC elevated restart preserving consent/snapshot, minimized starfield/UI idle optimizations, and real Windows implementation tests.
+- **Milestone 2.5 Reliability & Hardening (Completed — v0.4.0 / v0.4.1):** Strict Lock Pause/Break bypass fixes, early-exit confirmation, UAC elevated restart preserving consent/snapshot, minimized starfield/UI idle optimizations, unconditional cleanup of Regain-managed hosts entries upon consent revocation or restart recovery, and real Windows implementation tests.
 - **Milestone 3 (Next):** Per-app foreground usage analytics (`AppUsage` SQLite table), built-in focus sounds mixer, weekly analytics charts, and notification batching.
 - **Milestone 4 (Future):** Optional cloud sync / live peer focus rooms.
