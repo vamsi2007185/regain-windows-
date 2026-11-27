@@ -102,6 +102,8 @@ public sealed class FocusTimerEngineTests
         engine.StartFocus(TimeSpan.FromMinutes(10), TimerMode.Countdown, DefaultActivity, strictLock: true);
         Assert.True(engine.IsStrictLocked);
 
+        Assert.False(engine.Pause());
+        Assert.False(engine.StartBreak(TimeSpan.FromMinutes(5)));
         Assert.False(engine.TryEndSessionEarly(out _));
         Assert.False(engine.TryReset());
         Assert.Equal(TimerPhase.Focusing, engine.Phase);

@@ -89,9 +89,10 @@ public sealed class EnforcementCoordinatorTests
         Assert.True(first.ShouldShowOverlay);
         Assert.Equal("discord", first.MatchedRule!.ProcessName);
 
-        // While overlay is open, second evaluation must NOT spawn a duplicate overlay.
+        // While overlay is open, second evaluation must NOT spawn a duplicate overlay, but requests reactivation.
         var duplicate = coordinator.EvaluateForeground(discordFg, policy);
         Assert.False(duplicate.ShouldShowOverlay);
+        Assert.True(duplicate.ShouldReactivateExistingOverlay);
 
         // Return to focus closes overlay; switching back to discord triggers again.
         coordinator.ResolveOverlay(OverlayResolution.ReturnToFocus);
