@@ -21,11 +21,11 @@
         <SolidColorBrush x:Key="TextMutedBrush" Color="#94A3B8" />
 
         <Style TargetType="Button" x:Key="PillButtonStyle">
-            <Setter Property="Background" Value="#1E294B" />
+            <Setter Property="Background" Value="#1B2547" />
             <Setter Property="Foreground" Value="#F8FAFC" />
             <Setter Property="BorderBrush" Value="#334375" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="16,9" />
+            <Setter Property="Padding" Value="15,9" />
             <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Cursor" Value="Hand" />
@@ -42,7 +42,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Opacity" Value="0.92" />
+                                <Setter TargetName="Root" Property="Opacity" Value="0.90" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Root" Property="Opacity" Value="0.4" />
@@ -55,7 +55,7 @@
 
         <Style TargetType="Button" x:Key="PrimaryButtonStyle" BasedOn="{StaticResource PillButtonStyle}">
             <Setter Property="Background" Value="#7C6BFF" />
-            <Setter Property="BorderBrush" Value="#9B8EFF" />
+            <Setter Property="BorderBrush" Value="#A5B4FC" />
             <Setter Property="Padding" Value="24,11" />
             <Setter Property="FontSize" Value="14" />
         </Style>
@@ -95,6 +95,41 @@
             </Setter>
         </Style>
 
+        <Style TargetType="RadioButton" x:Key="NavTabRadioStyle" BasedOn="{StaticResource ModePillRadioStyle}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="14"
+                                Padding="{TemplateBinding Padding}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Border x:Name="ActiveBar" Height="2.5" Width="28" CornerRadius="2" Background="#7C6BFF" Margin="0,4,0,0" Visibility="Collapsed" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#1E294D" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#252E5B" />
+                                <Setter TargetName="Root" Property="BorderBrush" Value="#7C6BFF" />
+                                <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style TargetType="TextBox" x:Key="DarkInputStyle">
             <Setter Property="Background" Value="#0E152B" />
             <Setter Property="Foreground" Value="#F8FAFC" />
@@ -103,6 +138,32 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Padding" Value="10,7" />
             <Setter Property="FontSize" Value="13" />
+        </Style>
+
+        <!-- Smooth fade + gentle rise entrance when switching tabs -->
+        <Style TargetType="FrameworkElement" x:Key="AnimatedTabContainerStyle">
+            <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+            <Setter Property="RenderTransform">
+                <Setter.Value>
+                    <TranslateTransform Y="0" />
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="Visibility" Value="Visible">
+                    <Trigger.EnterActions>
+                        <BeginStoryboard>
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.0" To="1.0" Duration="0:0:0.22" />
+                                <DoubleAnimation Storyboard.TargetProperty="RenderTransform.(TranslateTransform.Y)" From="8" To="0" Duration="0:0:0.22">
+                                    <DoubleAnimation.EasingFunction>
+                                        <QuadraticEase EasingMode="EaseOut" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </Trigger.EnterActions>
+                </Trigger>
+            </Style.Triggers>
         </Style>
     </Application.Resources>
 </Application>

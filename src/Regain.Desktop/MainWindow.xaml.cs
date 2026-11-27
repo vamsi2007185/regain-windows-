@@ -1,4 +1,5 @@
-﻿using System.Windows;
+﻿using System.ComponentModel;
+using System.Windows;
 using Regain.Desktop.Services;
 using Regain.Desktop.ViewModels;
 
@@ -17,6 +18,7 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
 
         StateChanged += OnWindowStateChanged;
+        Closing += OnWindowClosing;
     }
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
@@ -25,5 +27,10 @@ public partial class MainWindow : Window
         {
             _trayService.HideToTray();
         }
+    }
+
+    private void OnWindowClosing(object? sender, CancelEventArgs e)
+    {
+        _viewModel.FlushSnapshotSync();
     }
 }

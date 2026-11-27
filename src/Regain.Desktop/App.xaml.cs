@@ -22,6 +22,10 @@ public partial class App : System.Windows.Application
             new SqliteScheduleRepository(database),
             new SqliteSettingsRepository(database),
             new SqliteSnapshotRepository(database),
+            new SqliteBlockedAppRepository(database),
+            new SqliteBlockedWebsiteRepository(database),
+            new Win32ForegroundAppDetector(),
+            new HostsWebsiteBlockerService(),
             trayService);
 
         var window = new MainWindow(_mainViewModel, trayService);
@@ -43,11 +47,11 @@ public partial class App : System.Windows.Application
         }
     }
 
-    protected override async void OnExit(ExitEventArgs e)
+    protected override void OnExit(ExitEventArgs e)
     {
         if (_mainViewModel is not null)
         {
-            await _mainViewModel.FlushSnapshotOnExitAsync();
+            _mainViewModel.FlushSnapshotSync();
             _mainViewModel.Dispose();
         }
         base.OnExit(e);

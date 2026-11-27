@@ -21,13 +21,13 @@ public sealed class CircularProgressRing : FrameworkElement
         nameof(StrokeThickness),
         typeof(double),
         typeof(CircularProgressRing),
-        new FrameworkPropertyMetadata(14.0, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(16.0, FrameworkPropertyMetadataOptions.AffectsRender));
 
     public static readonly DependencyProperty TrackBrushProperty = DependencyProperty.Register(
         nameof(TrackBrush),
         typeof(WpfBrush),
         typeof(CircularProgressRing),
-        new FrameworkPropertyMetadata(new SolidColorBrush(WpfColor.FromArgb(50, 148, 163, 184)), FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(new SolidColorBrush(WpfColor.FromArgb(55, 148, 163, 184)), FrameworkPropertyMetadataOptions.AffectsRender));
 
     public static readonly DependencyProperty ProgressBrushProperty = DependencyProperty.Register(
         nameof(ProgressBrush),
@@ -66,11 +66,27 @@ public sealed class CircularProgressRing : FrameworkElement
         double size = Math.Min(ActualWidth, ActualHeight);
         if (size <= StrokeThickness * 2) return;
 
-        double radius = (size - StrokeThickness) / 2.0;
+        double radius = (size - StrokeThickness - 16) / 2.0;
+        if (radius <= 0) return;
+
         var center = new WpfPoint(ActualWidth / 2.0, ActualHeight / 2.0);
 
-        // Subtle outer ambient halo
-        var haloPen = new WpfPen(new SolidColorBrush(WpfColor.FromArgb(24, 124, 107, 255)), StrokeThickness + 10);
+        // Outer delicate orbital dial ring & 12 subtle ticks
+        var orbitPen = new WpfPen(new SolidColorBrush(WpfColor.FromArgb(40, 165, 180, 252)), 1.2);
+        double outerRadius = radius + StrokeThickness * 0.72;
+        dc.DrawEllipse(null, orbitPen, center, outerRadius, outerRadius);
+
+        var tickPen = new WpfPen(new SolidColorBrush(WpfColor.FromArgb(65, 148, 163, 184)), 1.5);
+        for (int i = 0; i < 12; i++)
+        {
+            double angle = (i * 30.0 - 90.0) * Math.PI / 180.0;
+            var p1 = new WpfPoint(center.X + (outerRadius - 4) * Math.Cos(angle), center.Y + (outerRadius - 4) * Math.Sin(angle));
+            var p2 = new WpfPoint(center.X + (outerRadius + 2) * Math.Cos(angle), center.Y + (outerRadius + 2) * Math.Sin(angle));
+            dc.DrawLine(tickPen, p1, p2);
+        }
+
+        // Ambient halo behind progress ring
+        var haloPen = new WpfPen(new SolidColorBrush(WpfColor.FromArgb(28, 124, 107, 255)), StrokeThickness + 12);
         dc.DrawEllipse(null, haloPen, center, radius, radius);
 
         // Background track ring
@@ -120,7 +136,8 @@ public sealed class CircularProgressRing : FrameworkElement
         geometry.Freeze();
         dc.DrawGeometry(null, progressPen, geometry);
 
-        // Glowing leading dot at progress tip
-        dc.DrawEllipse(WpfBrushes.White, null, endPoint, StrokeThickness * 0.32, StrokeThickness * 0.32);
+        // Glowing leading dot at tip
+        dc.DrawEllipse(new SolidColorBrush(WpfColor.FromArgb(90, 255, 255, 255)), null, endPoint, StrokeThickness * 0.52, StrokeThickness * 0.52);
+        dc.DrawEllipse(WpfBrushes.White, null, endPoint, StrokeThickness * 0.30, StrokeThickness * 0.30);
     }
 }
