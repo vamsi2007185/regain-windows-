@@ -10,6 +10,7 @@ public enum OverlayResolution
 
 public sealed record AppBlockTrigger(
     bool ShouldShowOverlay,
+    bool ShouldReactivateExistingOverlay,
     BlockedAppRule? MatchedRule,
     ForegroundAppInfo? ForegroundApp);
 
@@ -51,17 +52,12 @@ public sealed class AppBlockingCoordinator
             if (!policy.IsFocusSessionBlockingActive && !policy.IsScheduledBlockingActive)
             {
                 _allowOnceExpirations.Clear();
-                return new AppBlockTrigger(false, null, foreground);
-            }
-
-            if (_isOverlayOpen)
-            {
-                return new AppBlockTrigger(false, null, foreground);
+                return new AppBlockTrigger(false, false, null, foreground);
             }
 
             if (foreground is null || foreground.IsSystemCritical || SystemProcessSafetyGuard.IsSystemCritical(foreground.ProcessName))
             {
-                return new AppBlockTrigger(false, null, foreground);
+                return new AppBlockTrigger(false, false, null, foreground);
             }
 
             var normalized = SystemProcessSafetyGuard.NormalizeProcessName(foreground.ProcessName);
@@ -73,17 +69,22 @@ public sealed class AppBlockingCoordinator
 
             if (matched is null)
             {
-                return new AppBlockTrigger(false, null, foreground);
+                return new AppBlockTrigger(false, false, null, foreground);
+            }
+
+            if (_isOverlayOpen)
+            {
+                return new AppBlockTrigger(false, true, matched, foreground);
             }
 
             if (_allowOnceExpirations.TryGetValue(normalized, out var expiry) && _timeProvider.UtcNow < expiry)
             {
-                return new AppBlockTrigger(false, matched, foreground);
+                return new AppBlockTrigger(false, false, matched, foreground);
             }
 
             _isOverlayOpen = true;
             _activeOverlayProcess = normalized;
-            return new AppBlockTrigger(true, matched, foreground);
+            return new AppBlockTrigger(true, false, matched, foreground);
         }
     }
 

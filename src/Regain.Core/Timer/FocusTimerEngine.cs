@@ -87,6 +87,11 @@ public sealed class FocusTimerEngine
     {
         lock (_sync)
         {
+            if (_isStrictLocked)
+            {
+                return false;
+            }
+
             var now = _timeProvider.UtcNow;
             if (_phase == TimerPhase.Focusing)
             {
@@ -148,6 +153,11 @@ public sealed class FocusTimerEngine
 
         lock (_sync)
         {
+            if (_isStrictLocked)
+            {
+                return false;
+            }
+
             var now = _timeProvider.UtcNow;
             if (_phase == TimerPhase.Focusing)
             {

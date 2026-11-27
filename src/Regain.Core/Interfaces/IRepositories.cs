@@ -42,3 +42,8 @@ public interface INotificationService
     void NotifyFocusCompleted(string activityName, int focusedMinutes, bool playSound);
     void NotifyBreakCompleted(string activityName, bool autoResumedFocus, bool playSound);
 }
+
+public interface IConfirmationService
+{
+    bool ConfirmEarlySessionEnd(string activityName, TimeSpan focusedSoFar);
+}
