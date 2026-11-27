@@ -1567,7 +1567,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void RefreshBlockingPolicyPreview()
     {
         var decision = EvaluateCurrentPolicy();
-        bool hasManagedInHosts = _websiteDriver.HasManagedEntries();
+        var inspection = _websiteDriver.InspectHosts();
 
         var previewDomains = decision.BlockedWebsites.Count > 0
             ? decision.BlockedWebsites.Select(w => w.Domain)
@@ -1575,7 +1575,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         HostsPreviewText = _websiteDriver.PreviewManagedSection(previewDomains);
 
-        if (hasManagedInHosts && (!WebsiteBlockingConsentGranted || (!decision.IsFocusSessionBlockingActive && !decision.IsScheduledBlockingActive)))
+        if (inspection.IsReadFailed)
+        {
+            ActiveBlockingSummary = $"⚠ Unable to inspect hosts file: {inspection.ErrorMessage}";
+        }
+        else if (inspection.HasManagedEntries && (!WebsiteBlockingConsentGranted || (!decision.IsFocusSessionBlockingActive && !decision.IsScheduledBlockingActive)))
         {
             ActiveBlockingSummary = "⚠ Stale Regain-managed entries detected in hosts file — click 'Restore Clean Network Hosts' (Admin required).";
         }
