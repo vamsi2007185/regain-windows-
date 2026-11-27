@@ -26,9 +26,27 @@ public interface IBlockedWebsiteRepository
     Task DeleteAsync(int id, CancellationToken ct = default);
 }
 
+public enum HostsInspectionState
+{
+    Missing = 0,
+    Clean = 1,
+    HasManagedEntries = 2,
+    ReadFailed = 3
+}
+
+public sealed record HostsInspectionResult(
+    HostsInspectionState State,
+    IReadOnlyList<string> ManagedDomains,
+    string? ErrorMessage = null)
+{
+    public bool HasManagedEntries => State == HostsInspectionState.HasManagedEntries;
+    public bool IsReadFailed => State == HostsInspectionState.ReadFailed;
+}
+
 public interface IWebsiteBlockerDriver
 {
     bool IsAdministrator();
+    HostsInspectionResult InspectHosts();
     bool HasManagedEntries();
     IReadOnlyList<string> GetManagedDomains();
     string PreviewManagedSection(IEnumerable<string> domains);
@@ -142,5 +160,18 @@ public static class HostsBlockFormatter
 
         var result = string.Join(Environment.NewLine, kept).TrimEnd();
         return string.IsNullOrEmpty(result) ? string.Empty : result + Environment.NewLine;
+    }
+
+    public static IReadOnlyList<string> ExtractUnrelatedEntries(string hostsContent)
+    {
+        var stripped = StripManagedSection(hostsContent);
+        if (string.IsNullOrWhiteSpace(stripped)) return [];
+
+        return stripped
+            .Replace("\r\n", "\n")
+            .Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .ToList();
     }
 }

@@ -29,20 +29,22 @@ public sealed class WebsiteBlockingCoordinator(IWebsiteBlockerDriver driver)
                 .ToList();
 
             var desiredSignature = string.Join(",", desiredDomains);
-            bool hasManagedInHosts = _driver.HasManagedEntries();
+            var inspection = _driver.InspectHosts();
+            bool hasManagedInHosts = inspection.HasManagedEntries;
+            bool readFailed = inspection.IsReadFailed;
             string currentManagedSignature = hasManagedInHosts
-                ? string.Join(",", _driver.GetManagedDomains().OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+                ? string.Join(",", inspection.ManagedDomains.OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
                 : string.Empty;
 
-            // Consent revoked or disabled: never apply blocks, and ALWAYS clean up any existing Regain-managed entries.
+            // Consent revoked or disabled: never apply blocks, and ALWAYS attempt cleanup if managed entries exist or inspection failed.
             if (!hasExplicitUserConsent)
             {
-                if (hasManagedInHosts || !string.IsNullOrEmpty(_lastAppliedSignature))
+                if (hasManagedInHosts || readFailed || !string.IsNullOrEmpty(_lastAppliedSignature))
                 {
                     var restoreResult = await _driver.RestoreNetworkSettingsAsync(ct).ConfigureAwait(false);
-                    bool stillHasManaged = _driver.HasManagedEntries();
+                    var postInspection = _driver.InspectHosts();
 
-                    if (restoreResult.Succeeded && !stillHasManaged)
+                    if (restoreResult.Succeeded && !postInspection.HasManagedEntries && !postInspection.IsReadFailed)
                     {
                         _lastAppliedSignature = string.Empty;
                         _lastOutcomeSignature = "consent-revoked-restored";
@@ -54,12 +56,12 @@ public sealed class WebsiteBlockingCoordinator(IWebsiteBlockerDriver driver)
                     }
 
                     var errMsg = restoreResult.RequiresElevation
-                        ? "Website-blocking consent is disabled, but Administrator privileges are required to remove existing Regain-managed hosts entries. Click 'Restart as Admin (UAC)' to clean up."
+                        ? "Website-blocking consent is disabled, but Administrator privileges are required to clean up Regain-managed hosts entries. Click 'Restart as Admin (UAC)' to clean up."
                         : $"Failed to clean up Regain-managed hosts entries after consent was disabled: {restoreResult.Message}";
                     var errKey = "consent-restore-err:" + errMsg;
                     bool emitErr = _lastOutcomeSignature != errKey;
                     _lastOutcomeSignature = errKey;
-                    return new WebsiteReconcileOutcome(emitErr, stillHasManaged, true, errMsg);
+                    return new WebsiteReconcileOutcome(emitErr, postInspection.HasManagedEntries || postInspection.IsReadFailed, true, errMsg);
                 }
 
                 if (desiredDomains.Count > 0)
@@ -80,7 +82,7 @@ public sealed class WebsiteBlockingCoordinator(IWebsiteBlockerDriver driver)
             // Explicit consent is granted and rules are active -> apply or keep in sync.
             if (desiredDomains.Count > 0)
             {
-                if (hasManagedInHosts && string.Equals(desiredSignature, currentManagedSignature, StringComparison.OrdinalIgnoreCase))
+                if (!readFailed && hasManagedInHosts && string.Equals(desiredSignature, currentManagedSignature, StringComparison.OrdinalIgnoreCase))
                 {
                     _lastAppliedSignature = desiredSignature;
                     return new WebsiteReconcileOutcome(false, true, false, $"Website blocking active ({desiredDomains.Count} domain(s)).");
@@ -94,18 +96,19 @@ public sealed class WebsiteBlockingCoordinator(IWebsiteBlockerDriver driver)
                     return new WebsiteReconcileOutcome(true, true, false, applyResult.Message);
                 }
 
+                var postInspection = _driver.InspectHosts();
                 var errKey = "err:" + applyResult.Message;
                 bool emitErr = _lastOutcomeSignature != errKey;
                 _lastOutcomeSignature = errKey;
-                return new WebsiteReconcileOutcome(emitErr, _driver.HasManagedEntries(), true, applyResult.Message);
+                return new WebsiteReconcileOutcome(emitErr, postInspection.HasManagedEntries || postInspection.IsReadFailed, true, applyResult.Message);
             }
 
-            // Desired domains == 0 -> restore if managed blocks remain in hosts.
-            if (hasManagedInHosts || !string.IsNullOrEmpty(_lastAppliedSignature))
+            // Desired domains == 0 -> restore if managed blocks remain OR if hosts inspection failed (never assume clean!).
+            if (hasManagedInHosts || readFailed || !string.IsNullOrEmpty(_lastAppliedSignature))
             {
                 var restoreResult = await _driver.RestoreNetworkSettingsAsync(ct).ConfigureAwait(false);
-                bool stillHasManaged = _driver.HasManagedEntries();
-                if (restoreResult.Succeeded && !stillHasManaged)
+                var postInspection = _driver.InspectHosts();
+                if (restoreResult.Succeeded && !postInspection.HasManagedEntries && !postInspection.IsReadFailed)
                 {
                     _lastAppliedSignature = string.Empty;
                     _lastOutcomeSignature = "restored";
@@ -113,12 +116,12 @@ public sealed class WebsiteBlockingCoordinator(IWebsiteBlockerDriver driver)
                 }
 
                 var errMsg = restoreResult.RequiresElevation
-                    ? "Stale Regain-managed entries remain in hosts, and Administrator privileges are required to remove them. Click 'Restart as Admin (UAC)' to restore clean hosts."
+                    ? "Regain could not clean up the hosts file because Administrator privileges are required. Click 'Restart as Admin (UAC)' to restore clean hosts."
                     : restoreResult.Message;
                 var rErrKey = "rerr:" + errMsg;
                 bool emitRErr = _lastOutcomeSignature != rErrKey;
                 _lastOutcomeSignature = rErrKey;
-                return new WebsiteReconcileOutcome(emitRErr, stillHasManaged, true, errMsg);
+                return new WebsiteReconcileOutcome(emitRErr, postInspection.HasManagedEntries || postInspection.IsReadFailed, true, errMsg);
             }
 
             return new WebsiteReconcileOutcome(false, false, false, string.Empty);
