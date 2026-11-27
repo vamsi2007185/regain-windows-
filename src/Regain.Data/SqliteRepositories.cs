@@ -281,6 +281,8 @@ public sealed class SqliteSettingsRepository(SqliteDatabase db) : ISettingsRepos
             settings.DailyGoalMinutes = Math.Clamp(dgi, 10, 720);
         if (map.TryGetValue(nameof(UserSettings.ActiveRoomName), out var rn) && !string.IsNullOrWhiteSpace(rn))
             settings.ActiveRoomName = rn;
+        if (map.TryGetValue(nameof(UserSettings.WebsiteBlockingConsentGranted), out var wc) && bool.TryParse(wc, out var wcb))
+            settings.WebsiteBlockingConsentGranted = wcb;
 
         return settings;
     }
@@ -296,7 +298,8 @@ public sealed class SqliteSettingsRepository(SqliteDatabase db) : ISettingsRepos
             [nameof(UserSettings.PlaySoundOnCompletion)] = settings.PlaySoundOnCompletion.ToString(),
             [nameof(UserSettings.MinimizeToTray)] = settings.MinimizeToTray.ToString(),
             [nameof(UserSettings.DailyGoalMinutes)] = settings.DailyGoalMinutes.ToString(CultureInfo.InvariantCulture),
-            [nameof(UserSettings.ActiveRoomName)] = settings.ActiveRoomName
+            [nameof(UserSettings.ActiveRoomName)] = settings.ActiveRoomName,
+            [nameof(UserSettings.WebsiteBlockingConsentGranted)] = settings.WebsiteBlockingConsentGranted.ToString()
         };
 
         await using var conn = db.OpenConnection();

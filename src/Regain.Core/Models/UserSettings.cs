@@ -12,4 +12,5 @@ public sealed class UserSettings
     public bool MinimizeToTray { get; set; }
     public int DailyGoalMinutes { get; set; } = 120;
     public string ActiveRoomName { get; set; } = "Midnight Scholars Hall";
+    public bool WebsiteBlockingConsentGranted { get; set; }
 }

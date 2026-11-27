@@ -296,65 +296,72 @@ public sealed class FocusTimerEngine
 
         lock (_sync)
         {
-            if (_phase is not (TimerPhase.Focusing or TimerPhase.OnBreak))
+            for (int step = 0; step < 2; step++)
             {
-                return;
-            }
-
-            if (_phaseTargetEndUtc is null)
-            {
-                return; // Stopwatch has no fixed target end
-            }
-
-            var now = _timeProvider.UtcNow;
-            if (now < _phaseTargetEndUtc.Value)
-            {
-                return;
-            }
-
-            var target = _phaseTargetEndUtc.Value;
-
-            if (_phase == TimerPhase.Focusing)
-            {
-                _accumulatedFocus += ClampNonNegative(target - _phaseStartedUtc);
-
-                if (_mode == TimerMode.Pomodoro && _pomodoroBreakDuration > TimeSpan.Zero)
+                if (_phase is not (TimerPhase.Focusing or TimerPhase.OnBreak))
                 {
-                    _remainingFocusBeforeBreak = TimeSpan.Zero;
-                    _plannedBreakDuration = _pomodoroBreakDuration;
-                    _phaseStartedUtc = target;
-                    _phaseTargetEndUtc = target + _pomodoroBreakDuration;
-                    _phase = TimerPhase.OnBreak;
-                    enteredPomodoroBreak = true;
+                    break;
                 }
-                else
-                {
-                    bool wasLocked = _isStrictLocked;
-                    _phase = TimerPhase.Completed;
-                    _phaseTargetEndUtc = null;
-                    _isStrictLocked = false;
-                    completedRecord = BuildRecord(target, SessionOutcome.Completed, wasLocked);
-                }
-            }
-            else if (_phase == TimerPhase.OnBreak)
-            {
-                _accumulatedBreak += ClampNonNegative(target - _phaseStartedUtc);
 
-                if (_mode == TimerMode.Stopwatch || _remainingFocusBeforeBreak > TimeSpan.Zero)
+                if (_phaseTargetEndUtc is null)
                 {
-                    _phaseStartedUtc = target;
-                    _phaseTargetEndUtc = _mode == TimerMode.Stopwatch ? null : target + _remainingFocusBeforeBreak;
-                    _phase = TimerPhase.Focusing;
-                    breakAutoResumed = true;
+                    break; // Stopwatch has no fixed target end
                 }
-                else
+
+                var now = _timeProvider.UtcNow;
+                if (now < _phaseTargetEndUtc.Value)
                 {
-                    bool wasLocked = _isStrictLocked;
-                    _phase = TimerPhase.Completed;
-                    _phaseTargetEndUtc = null;
-                    _isStrictLocked = false;
-                    breakAutoResumed = false;
-                    completedRecord = BuildRecord(target, SessionOutcome.Completed, wasLocked);
+                    break;
+                }
+
+                var target = _phaseTargetEndUtc.Value;
+
+                if (_phase == TimerPhase.Focusing)
+                {
+                    _accumulatedFocus += ClampNonNegative(target - _phaseStartedUtc);
+
+                    if (_mode == TimerMode.Pomodoro && _pomodoroBreakDuration > TimeSpan.Zero)
+                    {
+                        _remainingFocusBeforeBreak = TimeSpan.Zero;
+                        _plannedBreakDuration = _pomodoroBreakDuration;
+                        _phaseStartedUtc = target;
+                        _phaseTargetEndUtc = target + _pomodoroBreakDuration;
+                        _phase = TimerPhase.OnBreak;
+                        enteredPomodoroBreak = true;
+                        continue; // Catch up if break also already elapsed
+                    }
+                    else
+                    {
+                        bool wasLocked = _isStrictLocked;
+                        _phase = TimerPhase.Completed;
+                        _phaseTargetEndUtc = null;
+                        _isStrictLocked = false;
+                        completedRecord = BuildRecord(target, SessionOutcome.Completed, wasLocked);
+                        break;
+                    }
+                }
+                else if (_phase == TimerPhase.OnBreak)
+                {
+                    _accumulatedBreak += ClampNonNegative(target - _phaseStartedUtc);
+
+                    if (_mode == TimerMode.Stopwatch || _remainingFocusBeforeBreak > TimeSpan.Zero)
+                    {
+                        _phaseStartedUtc = target;
+                        _phaseTargetEndUtc = _mode == TimerMode.Stopwatch ? null : target + _remainingFocusBeforeBreak;
+                        _phase = TimerPhase.Focusing;
+                        breakAutoResumed = true;
+                        continue; // Catch up if remaining focus also elapsed
+                    }
+                    else
+                    {
+                        bool wasLocked = _isStrictLocked;
+                        _phase = TimerPhase.Completed;
+                        _phaseTargetEndUtc = null;
+                        _isStrictLocked = false;
+                        breakAutoResumed = false;
+                        completedRecord = BuildRecord(target, SessionOutcome.Completed, wasLocked);
+                        break;
+                    }
                 }
             }
         }

@@ -89,6 +89,28 @@ public sealed class SqliteDatabase
                 Id INTEGER PRIMARY KEY CHECK (Id = 1),
                 PayloadJson TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS BlockedApps (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ProcessName TEXT NOT NULL UNIQUE,
+                DisplayName TEXT NOT NULL,
+                BlockDuringFocus INTEGER NOT NULL DEFAULT 1,
+                BlockOnSchedule INTEGER NOT NULL DEFAULT 0,
+                ScheduleId INTEGER NULL,
+                IsEnabled INTEGER NOT NULL DEFAULT 1,
+                FOREIGN KEY (ScheduleId) REFERENCES StudySchedules(Id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS BlockedWebsites (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                Domain TEXT NOT NULL UNIQUE,
+                Category INTEGER NOT NULL DEFAULT 0,
+                BlockDuringFocus INTEGER NOT NULL DEFAULT 1,
+                BlockOnSchedule INTEGER NOT NULL DEFAULT 0,
+                ScheduleId INTEGER NULL,
+                IsEnabled INTEGER NOT NULL DEFAULT 1,
+                FOREIGN KEY (ScheduleId) REFERENCES StudySchedules(Id) ON DELETE SET NULL
+            );
             """;
 
         await using (var cmd = new SqliteCommand(schemaSql, conn))
@@ -153,6 +175,31 @@ public sealed class SqliteDatabase
                 insert.Parameters.AddWithValue("$em", s.EndMin);
                 insert.Parameters.AddWithValue("$m", s.Mask);
                 insert.Parameters.AddWithValue("$sl", s.Strict ? 1 : 0);
+                await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        await using var webCountCmd = new SqliteCommand("SELECT COUNT(*) FROM BlockedWebsites;", conn);
+        var webCount = Convert.ToInt32(await webCountCmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
+        if (webCount == 0)
+        {
+            var defaultSites = new (string Domain, int Category, bool Focus, bool Sched)[]
+            {
+                ("instagram.com", 1, true, true),
+                ("tiktok.com", 2, true, true),
+                ("reddit.com", 1, true, false),
+                ("youtube.com", 3, false, false)
+            };
+
+            foreach (var w in defaultSites)
+            {
+                await using var insert = new SqliteCommand(
+                    "INSERT INTO BlockedWebsites (Domain, Category, BlockDuringFocus, BlockOnSchedule, IsEnabled) VALUES ($d, $c, $f, $s, 0);",
+                    conn);
+                insert.Parameters.AddWithValue("$d", w.Domain);
+                insert.Parameters.AddWithValue("$c", w.Category);
+                insert.Parameters.AddWithValue("$f", w.Focus ? 1 : 0);
+                insert.Parameters.AddWithValue("$s", w.Sched ? 1 : 0);
                 await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
         }
