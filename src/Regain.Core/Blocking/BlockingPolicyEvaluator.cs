@@ -7,13 +7,20 @@ public static class SystemProcessSafetyGuard
 {
     private static readonly HashSet<string> CriticalProcessNames = new(StringComparer.OrdinalIgnoreCase)
     {
+        // Core Windows OS & shell
         "system", "idle", "registry", "smss", "csrss", "wininit", "winlogon",
         "services", "lsass", "lsaiso", "svchost", "dwm", "fontdrvhost", "sihost",
         "explorer", "taskmgr", "taskhostw", "conhost", "ctfmon", "audiodg",
-        "spoolsv", "searchindexer", "securityhealthservice", "msmpeng", "nissrv",
-        "runtimebroker", "applicationframehost", "shellexperiencehost",
-        "startmenuexperiencehost", "textinputhost", "werfault", "wmiprvse",
-        "dllhost", "rundll32", "regain", "regain.desktop"
+        "spoolsv", "searchindexer", "runtimebroker", "applicationframehost",
+        "shellexperiencehost", "startmenuexperiencehost", "textinputhost",
+        "werfault", "wmiprvse", "dllhost", "rundll32", "consent", "mmc",
+        // Windows Security & Defender
+        "securityhealthservice", "securityhealthsystray", "sechealthui",
+        "msmpeng", "nissrv", "smartscreen", "windowsdefender",
+        // Windows Accessibility Tools
+        "narrator", "magnify", "osk", "tabtip", "atbroker", "voiceaccess",
+        // Regain itself
+        "regain", "regain.desktop"
     };
 
     public static string NormalizeProcessName(string rawName)
@@ -41,9 +48,11 @@ public static class BlockingPolicyEvaluator
         IEnumerable<StudySchedule> schedules,
         IEnumerable<BlockedAppRule> appRules,
         IEnumerable<BlockedWebsiteRule> websiteRules,
-        DateTime localNow)
+        DateTime localNow,
+        bool isStrictLocked = false)
     {
-        bool focusActive = timerPhase is TimerPhase.Focusing or TimerPhase.PausedFocus;
+        bool focusActive = timerPhase == TimerPhase.Focusing
+            || (timerPhase == TimerPhase.PausedFocus && isStrictLocked);
         var activeScheduleIds = schedules
             .Where(s => s.IsActiveAt(localNow))
             .Select(s => s.Id)

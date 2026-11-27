@@ -7,6 +7,11 @@ public interface IForegroundAppDetector
     ForegroundAppInfo? GetCurrentForegroundApp();
 }
 
+public interface IProcessPresenceChecker
+{
+    bool IsProcessRunning(string processName);
+}
+
 public interface IBlockedAppRepository
 {
     Task<IReadOnlyList<BlockedAppRule>> GetAllAsync(CancellationToken ct = default);
@@ -24,6 +29,8 @@ public interface IBlockedWebsiteRepository
 public interface IWebsiteBlockerDriver
 {
     bool IsAdministrator();
+    bool HasManagedEntries();
+    IReadOnlyList<string> GetManagedDomains();
     string PreviewManagedSection(IEnumerable<string> domains);
     Task<WebsiteBlockOperationResult> ApplyBlocklistAsync(IEnumerable<string> domains, bool hasExplicitUserConsent, CancellationToken ct = default);
     Task<WebsiteBlockOperationResult> RestoreNetworkSettingsAsync(bool hasExplicitUserConsent, CancellationToken ct = default);
