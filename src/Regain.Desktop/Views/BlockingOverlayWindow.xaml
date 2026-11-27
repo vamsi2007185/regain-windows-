@@ -48,11 +48,11 @@
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                     <Button Content="✦ Return to Focus"
-                            Style="{StaticResource PrimaryButtonStyle}"
+                            Style="{DynamicResource PrimaryButtonStyle}"
                             Click="OnReturnToFocusClick"
                             Margin="0,0,12,0" />
                     <Button Content="Emergency Exit (Allow Once • 5m)"
-                            Style="{StaticResource PillButtonStyle}"
+                            Style="{DynamicResource PillButtonStyle}"
                             BorderBrush="#F59E0B"
                             Foreground="#FCD34D"
                             Click="OnEmergencyExitClick" />

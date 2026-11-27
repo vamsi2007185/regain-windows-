@@ -503,6 +503,13 @@
                                     <Border Background="#1B2850" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="10" Padding="10,5" Margin="0,0,8,0">
                                         <TextBlock Text="{Binding AdminStatusBadge}" FontSize="12" Foreground="#7DD3FC" />
                                     </Border>
+                                    <Button Content="🛡 Restart as Admin (UAC)"
+                                            Style="{StaticResource PillButtonStyle}"
+                                            BorderBrush="#F59E0B"
+                                            Foreground="#FCD34D"
+                                            Margin="0,0,8,0"
+                                            Visibility="{Binding IsRunningAsAdministrator, Converter={StaticResource InvBoolToVis}}"
+                                            Command="{Binding RestartElevatedCommand}" />
                                     <Button Content="Preview Blocking Screen" Style="{StaticResource PillButtonStyle}" Command="{Binding PreviewBlockingOverlayCommand}" />
                                 </StackPanel>
                             </Grid>
@@ -628,10 +635,17 @@
                                                  TextWrapping="NoWrap"
                                                  Margin="0,0,0,8" />
 
-                                        <WrapPanel>
+                                        <WrapPanel Margin="0,0,0,8">
                                             <Button Content="Apply Hosts Blocklist" Style="{StaticResource PillButtonStyle}" Margin="0,0,8,0" Command="{Binding ApplyWebsiteBlocklistCommand}" />
                                             <Button Content="Restore Clean Network Hosts" Style="{StaticResource PillButtonStyle}" BorderBrush="#10B981" Command="{Binding RestoreWebsiteNetworkCommand}" />
                                         </WrapPanel>
+
+                                        <Border Background="#0D142B" BorderBrush="#2E3B68" BorderThickness="1" CornerRadius="10" Padding="10">
+                                            <TextBlock Text="Why Admin &amp; DoH Note: Windows protects the system hosts file under UAC, so writing or restoring Regain-managed entries requires Administrator elevation (your active timer and consent are preserved across Restart as Admin). Browsers with DNS-over-HTTPS (DoH) enabled may bypass hosts-file DNS blocks unless DoH is disabled."
+                                                       FontSize="11.2"
+                                                       Foreground="#94A3B8"
+                                                       TextWrapping="Wrap" />
+                                        </Border>
                                     </StackPanel>
                                 </Border>
                             </Grid>

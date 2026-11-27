@@ -29,7 +29,8 @@ public partial class App : System.Windows.Application
             new Win32ProcessPresenceChecker(),
             new HostsWebsiteBlockerService(),
             trayService,
-            watcher);
+            watcher,
+            new WpfConfirmationService());
 
         var window = new MainWindow(_mainViewModel, trayService);
         trayService.AttachWindow(window);

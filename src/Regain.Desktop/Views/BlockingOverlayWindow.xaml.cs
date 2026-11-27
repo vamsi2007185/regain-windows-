@@ -14,6 +14,8 @@ public partial class BlockingOverlayWindow : Window
         UpdateRemainingTime(remainingFocus);
     }
 
+    public string CurrentRemainingDisplay => RemainingTimeText.Text;
+
     public void UpdateRemainingTime(string remainingFocus)
     {
         RemainingTimeText.Text = $"Remaining focus: {remainingFocus}";

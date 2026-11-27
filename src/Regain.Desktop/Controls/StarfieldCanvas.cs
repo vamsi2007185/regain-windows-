@@ -61,11 +61,45 @@ public sealed class StarfieldCanvas : FrameworkElement
         };
         _twinkleTimer.Tick += (_, _) =>
         {
+            var host = Window.GetWindow(this);
+            if (host is not null && (host.WindowState == WindowState.Minimized || !host.IsVisible))
+            {
+                return;
+            }
             _tickPhase += 0.35;
             InvalidateVisual();
         };
-        Loaded += (_, _) => _twinkleTimer.Start();
-        Unloaded += (_, _) => _twinkleTimer.Stop();
+        Loaded += (_, _) =>
+        {
+            var host = Window.GetWindow(this);
+            if (host is not null)
+            {
+                host.StateChanged += OnHostStateOrVisibilityChanged;
+                host.IsVisibleChanged += OnHostIsVisibleChanged;
+            }
+            UpdateTwinkleTimerState();
+        };
+        Unloaded += (_, _) =>
+        {
+            _twinkleTimer.Stop();
+            var host = Window.GetWindow(this);
+            if (host is not null)
+            {
+                host.StateChanged -= OnHostStateOrVisibilityChanged;
+                host.IsVisibleChanged -= OnHostIsVisibleChanged;
+            }
+        };
+    }
+
+    private void OnHostStateOrVisibilityChanged(object? sender, EventArgs e) => UpdateTwinkleTimerState();
+    private void OnHostIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateTwinkleTimerState();
+
+    private void UpdateTwinkleTimerState()
+    {
+        var host = Window.GetWindow(this);
+        bool active = host is null || (host.WindowState != WindowState.Minimized && host.IsVisible);
+        if (active && !_twinkleTimer.IsEnabled) _twinkleTimer.Start();
+        else if (!active && _twinkleTimer.IsEnabled) _twinkleTimer.Stop();
     }
 
     protected override void OnRender(DrawingContext dc)

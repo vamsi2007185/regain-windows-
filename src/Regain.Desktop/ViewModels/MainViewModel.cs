@@ -39,6 +39,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly IWebsiteBlockerDriver _websiteDriver;
     private readonly WindowsTrayNotificationService _notificationService;
     private readonly Win32ForegroundWindowWatcher _foregroundWatcher;
+    private readonly IConfirmationService _confirmationService;
     private readonly FocusTimerEngine _engine;
     private readonly AppBlockingCoordinator _appBlocker;
     private readonly WebsiteBlockingCoordinator _websiteCoordinator;
@@ -46,6 +47,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly SynchronizationContext? _uiContext;
 
     private BlockingOverlayWindow? _activeOverlay;
+    private TimerPhase _lastUiPhase = TimerPhase.Idle;
+    private bool _lastUiStrictLocked;
     private DateTime _lastSnapshotPersistUtc = DateTime.MinValue;
     private DateTime _lastScheduleRefreshUtc = DateTime.MinValue;
     private DateTime _lastAllowOnceCheckUtc = DateTime.MinValue;
@@ -118,7 +121,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IProcessPresenceChecker processChecker,
         IWebsiteBlockerDriver websiteDriver,
         WindowsTrayNotificationService notificationService,
-        Win32ForegroundWindowWatcher foregroundWatcher)
+        Win32ForegroundWindowWatcher foregroundWatcher,
+        IConfirmationService confirmationService)
     {
         _database = database;
         _activityRepo = activityRepo;
@@ -133,6 +137,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _websiteDriver = websiteDriver;
         _notificationService = notificationService;
         _foregroundWatcher = foregroundWatcher;
+        _confirmationService = confirmationService;
         _uiContext = SynchronizationContext.Current;
 
         _engine = new FocusTimerEngine();
@@ -187,6 +192,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         DeleteBlockedWebsiteCommand = new AsyncRelayCommand<BlockedWebsiteRule>(DeleteBlockedWebsiteAsync, HandleAsyncError);
         ApplyWebsiteBlocklistCommand = new AsyncRelayCommand(ApplyWebsiteBlocklistAsync, null, HandleAsyncError);
         RestoreWebsiteNetworkCommand = new AsyncRelayCommand(RestoreWebsiteNetworkAsync, null, HandleAsyncError);
+        RestartElevatedCommand = new RelayCommand(RestartAsAdministrator, () => !IsRunningAsAdministrator);
         PreviewBlockingOverlayCommand = new RelayCommand(ShowBlockingOverlayPreview);
 
         _backgroundTimer = new System.Timers.Timer(250) { AutoReset = true };
@@ -236,6 +242,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand<BlockedWebsiteRule> DeleteBlockedWebsiteCommand { get; }
     public AsyncRelayCommand ApplyWebsiteBlocklistCommand { get; }
     public AsyncRelayCommand RestoreWebsiteNetworkCommand { get; }
+    public RelayCommand RestartElevatedCommand { get; }
     public RelayCommand PreviewBlockingOverlayCommand { get; }
 
     public NavigationTab ActiveTab
@@ -649,9 +656,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool IsDurationEditable => CanEditSetup && SelectedMode != TimerMode.Stopwatch;
     public bool CanToggleStrictLockCheckbox => !IsStrictLocked && SelectedMode != TimerMode.Stopwatch;
     public bool CanStart => _engine.Phase is TimerPhase.Idle or TimerPhase.Completed;
-    public bool CanPause => _engine.Phase is TimerPhase.Focusing or TimerPhase.OnBreak;
+    public bool CanPause => !_engine.IsStrictLocked && _engine.Phase is TimerPhase.Focusing or TimerPhase.OnBreak;
     public bool CanResume => _engine.Phase is TimerPhase.PausedFocus or TimerPhase.PausedBreak;
-    public bool CanTakeBreak => _engine.Phase is TimerPhase.Focusing or TimerPhase.PausedFocus;
+    public bool CanTakeBreak => !_engine.IsStrictLocked && _engine.Phase is TimerPhase.Focusing or TimerPhase.PausedFocus;
     public bool CanEndBreak => _engine.Phase is TimerPhase.OnBreak or TimerPhase.PausedBreak;
     public bool CanStopEarly => _engine.IsSessionActive && !_engine.IsStrictLocked;
     public bool CanReset => (!_engine.IsSessionActive || !_engine.IsStrictLocked) && _engine.Phase != TimerPhase.Idle;
@@ -738,11 +745,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void PauseTimer()
     {
+        if (_engine.IsStrictLocked)
+        {
+            StatusBanner = "Strict Lock is active — pausing is disabled until completion.";
+            return;
+        }
+
         if (_engine.Pause())
         {
-            StatusBanner = _engine.IsStrictLocked
-                ? "Session paused (Strict Lock keeps blocking active)."
-                : "Session paused. Your remaining time is preserved.";
+            StatusBanner = "Session paused. Your remaining time is preserved.";
             _ = SaveSnapshotSafeAsync();
             _ = ReconcileBlockingPolicyAsync();
             RefreshDisplayState();
@@ -763,6 +774,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void TakeBreak()
     {
+        if (_engine.IsStrictLocked)
+        {
+            StatusBanner = "Strict Lock is active — manual breaks are disabled until completion.";
+            return;
+        }
+
         if (_engine.StartBreak(TimeSpan.FromMinutes(BreakDurationMinutes)))
         {
             StatusBanner = $"Break started ({BreakDurationMinutes}m). Focus resumes automatically when the break ends.";
@@ -799,6 +816,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void EndSessionEarly()
     {
+        if (_engine.IsStrictLocked)
+        {
+            StatusBanner = "Strict Lock is active — cannot end session early.";
+            return;
+        }
+
+        if (!_confirmationService.ConfirmEarlySessionEnd(SelectedActivity?.Name ?? "Focus", _engine.GetTotalFocusedTime()))
+        {
+            return;
+        }
+
         if (!_engine.TryEndSessionEarly(out _))
         {
             StatusBanner = "Strict Lock is active — cannot end session early.";
@@ -1055,6 +1083,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         StatusBanner = result.Message;
     }
 
+    private void RestartAsAdministrator()
+    {
+        FlushSnapshotSync();
+        if (HostsWebsiteBlockerService.TryLaunchElevatedRestart(out var err))
+        {
+            System.Windows.Application.Current?.Shutdown();
+        }
+        else if (!string.IsNullOrWhiteSpace(err))
+        {
+            StatusBanner = err;
+        }
+    }
+
     private void ShowBlockingOverlayPreview()
     {
         var target = BlockedApps.FirstOrDefault(a => a.IsEnabled)?.DisplayName
@@ -1144,6 +1185,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var policy = EvaluateCurrentPolicy();
         var fg = _foregroundDetector.GetCurrentForegroundApp();
         var trigger = _appBlocker.EvaluateForeground(fg, policy, _processChecker);
+
+        if (trigger.ShouldReactivateExistingOverlay && _activeOverlay is not null)
+        {
+            _activeOverlay.Activate();
+            return;
+        }
 
         if (!trigger.ShouldShowOverlay || trigger.MatchedRule is null || trigger.ForegroundApp is null)
         {
@@ -1249,7 +1296,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 _ = ReconcileBlockingPolicyAsync();
             }
 
-            if (shouldCheckAllowOnceOrPolicy && (_appBlocker.HasActiveAllowOncePasses || _activeOverlay is null))
+            if (shouldCheckAllowOnceOrPolicy && _appBlocker.HasActiveAllowOncePasses)
             {
                 EvaluateForegroundAppBlocking();
             }
@@ -1525,11 +1572,36 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             ? (SelectedMode == TimerMode.Stopwatch ? TimeSpan.Zero : TimeSpan.FromMinutes(FocusDurationMinutes))
             : _engine.GetDisplayTime();
 
-        FormattedTime = ts.TotalHours >= 1
+        var nextFormatted = ts.TotalHours >= 1
             ? $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
             : $"{(int)ts.TotalMinutes:D2}:{ts.Seconds:D2}";
 
+        bool timeChanged = nextFormatted != _formattedTime;
+        bool phaseChanged = _engine.Phase != _lastUiPhase || _engine.IsStrictLocked != _lastUiStrictLocked;
+
+        FormattedTime = nextFormatted;
         ProgressFraction = _engine.Phase == TimerPhase.Idle ? 0.0 : _engine.GetProgressFraction();
+
+        var focused = _engine.GetTotalFocusedTime();
+        var brk = _engine.GetTotalBreakTime();
+        SessionSubStatus = _engine.IsSessionActive
+            ? $"Focused: {(int)focused.TotalMinutes:D2}:{focused.Seconds:D2}  •  Break: {(int)brk.TotalMinutes:D2}:{brk.Seconds:D2}"
+            : "Select an activity and press Start Focus";
+
+        if (timeChanged || phaseChanged)
+        {
+            _notificationService.UpdateTooltip(_engine.IsSessionActive
+                ? $"Regain — {FormattedTime} ({SelectedActivity?.Name})"
+                : "Regain — Focus & Screen Time");
+        }
+
+        if (!phaseChanged && _engine.IsSessionActive)
+        {
+            return;
+        }
+
+        _lastUiPhase = _engine.Phase;
+        _lastUiStrictLocked = _engine.IsStrictLocked;
 
         PhaseLabel = _engine.Phase switch
         {
@@ -1542,12 +1614,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _ => $"{SelectedMode.ToString().ToUpperInvariant()} • READY"
         };
 
-        var focused = _engine.GetTotalFocusedTime();
-        var brk = _engine.GetTotalBreakTime();
-        SessionSubStatus = _engine.IsSessionActive
-            ? $"Focused: {(int)focused.TotalMinutes:D2}:{focused.Seconds:D2}  •  Break: {(int)brk.TotalMinutes:D2}:{brk.Seconds:D2}"
-            : "Select an activity and press Start Focus";
-
         var mascot = MascotGuidanceService.GetState(
             _engine.Phase,
             _engine.IsStrictLocked,
@@ -1556,10 +1622,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         MascotTitle = mascot.Title;
         MascotMessage = mascot.Message;
         MascotMood = mascot.Mood;
-
-        _notificationService.UpdateTooltip(_engine.IsSessionActive
-            ? $"Regain — {FormattedTime} ({SelectedActivity?.Name})"
-            : "Regain — Focus & Screen Time");
 
         OnPropertyChanged(nameof(IsSessionActive));
         OnPropertyChanged(nameof(IsStrictLocked));

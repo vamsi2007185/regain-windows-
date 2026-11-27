@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Security;
@@ -8,20 +9,37 @@ namespace Regain.Desktop.Services;
 
 public sealed class HostsWebsiteBlockerService : IWebsiteBlockerDriver
 {
-    private static readonly string HostsFilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.System),
-        "drivers",
-        "etc",
-        "hosts");
+    private readonly string _hostsFilePath;
+    private readonly string _backupFilePath;
+    private readonly Func<bool>? _isAdministratorOverride;
+    private readonly Func<CancellationToken, Task<bool>>? _dnsFlushOverride;
 
-    private static readonly string BackupFilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "RegainWindows",
-        "backups",
-        "hosts.pre-regain.bak");
+    public HostsWebsiteBlockerService()
+        : this(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "hosts"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RegainWindows", "backups", "hosts.pre-regain.bak"))
+    {
+    }
+
+    public HostsWebsiteBlockerService(
+        string hostsFilePath,
+        string backupFilePath,
+        Func<bool>? isAdministratorOverride = null,
+        Func<CancellationToken, Task<bool>>? dnsFlushOverride = null)
+    {
+        _hostsFilePath = hostsFilePath ?? throw new ArgumentNullException(nameof(hostsFilePath));
+        _backupFilePath = backupFilePath ?? throw new ArgumentNullException(nameof(backupFilePath));
+        _isAdministratorOverride = isAdministratorOverride;
+        _dnsFlushOverride = dnsFlushOverride;
+    }
+
+    public string HostsPath => _hostsFilePath;
+    public string BackupPath => _backupFilePath;
 
     public bool IsAdministrator()
     {
+        if (_isAdministratorOverride is not null) return _isAdministratorOverride();
+
         try
         {
             using var identity = WindowsIdentity.GetCurrent();
@@ -38,8 +56,8 @@ public sealed class HostsWebsiteBlockerService : IWebsiteBlockerDriver
     {
         try
         {
-            if (!File.Exists(HostsFilePath)) return false;
-            var content = File.ReadAllText(HostsFilePath);
+            if (!File.Exists(_hostsFilePath)) return false;
+            var content = File.ReadAllText(_hostsFilePath);
             return content.Contains(HostsBlockFormatter.BeginMarker, StringComparison.Ordinal);
         }
         catch
@@ -52,8 +70,8 @@ public sealed class HostsWebsiteBlockerService : IWebsiteBlockerDriver
     {
         try
         {
-            if (!File.Exists(HostsFilePath)) return [];
-            var content = File.ReadAllText(HostsFilePath);
+            if (!File.Exists(_hostsFilePath)) return [];
+            var content = File.ReadAllText(_hostsFilePath);
             var lines = content.Replace("\r\n", "\n").Split('\n');
             bool inside = false;
             var domains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -128,13 +146,15 @@ public sealed class HostsWebsiteBlockerService : IWebsiteBlockerDriver
         try
         {
             var domainList = domains.ToList();
-            var existing = File.Exists(HostsFilePath)
-                ? await File.ReadAllTextAsync(HostsFilePath, ct).ConfigureAwait(false)
+            var existing = File.Exists(_hostsFilePath)
+                ? await File.ReadAllTextAsync(_hostsFilePath, ct).ConfigureAwait(false)
                 : string.Empty;
 
             await EnsureBackupAsync(existing, ct).ConfigureAwait(false);
             var updated = HostsBlockFormatter.UpsertManagedSection(existing, domainList);
-            await File.WriteAllTextAsync(HostsFilePath, updated, ct).ConfigureAwait(false);
+            var dir = Path.GetDirectoryName(_hostsFilePath);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            await File.WriteAllTextAsync(_hostsFilePath, updated, ct).ConfigureAwait(false);
 
             bool dnsFlushed = await TryFlushDnsCacheAsync(ct).ConfigureAwait(false);
             var dnsNote = dnsFlushed ? " (DNS cache flushed)" : " (DNS flush skipped)";
@@ -178,17 +198,17 @@ public sealed class HostsWebsiteBlockerService : IWebsiteBlockerDriver
 
         try
         {
-            if (!File.Exists(HostsFilePath))
+            if (!File.Exists(_hostsFilePath))
             {
                 return new WebsiteBlockOperationResult(true, false, false, "Hosts file does not exist; nothing to restore.");
             }
 
-            var existing = await File.ReadAllTextAsync(HostsFilePath, ct).ConfigureAwait(false);
+            var existing = await File.ReadAllTextAsync(_hostsFilePath, ct).ConfigureAwait(false);
             var restored = HostsBlockFormatter.StripManagedSection(existing);
-            await File.WriteAllTextAsync(HostsFilePath, restored, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(_hostsFilePath, restored, ct).ConfigureAwait(false);
 
             bool dnsFlushed = await TryFlushDnsCacheAsync(ct).ConfigureAwait(false);
-            var dnsNote = dnsFlushed ? " (DNS cache flushed)" : string.Empty;
+            var dnsNote = dnsFlushed ? " (DNS cache flushed)" : " (DNS flush skipped)";
             return new WebsiteBlockOperationResult(
                 Succeeded: true,
                 RequiresElevation: false,
@@ -205,18 +225,62 @@ public sealed class HostsWebsiteBlockerService : IWebsiteBlockerDriver
         }
     }
 
-    private static async Task EnsureBackupAsync(string existingHosts, CancellationToken ct)
+    public static bool TryLaunchElevatedRestart(out string errorMessage)
     {
-        if (File.Exists(BackupFilePath)) return;
-        var dir = Path.GetDirectoryName(BackupFilePath);
-        if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-        // Strip any prior Regain markers when creating baseline backup.
-        var cleanBaseline = HostsBlockFormatter.StripManagedSection(existingHosts);
-        await File.WriteAllTextAsync(BackupFilePath, cleanBaseline, ct).ConfigureAwait(false);
+        errorMessage = string.Empty;
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                errorMessage = "Could not locate current executable path for restart.";
+                return false;
+            }
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+            Process.Start(psi);
+            return true;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            errorMessage = "Administrator UAC prompt was cancelled. Regain continues running with standard permissions.";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Failed to launch elevated instance: {ex.Message}";
+            return false;
+        }
     }
 
-    private static async Task<bool> TryFlushDnsCacheAsync(CancellationToken ct)
+    private async Task EnsureBackupAsync(string existingHosts, CancellationToken ct)
     {
+        if (File.Exists(_backupFilePath)) return;
+        var dir = Path.GetDirectoryName(_backupFilePath);
+        if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+        var cleanBaseline = HostsBlockFormatter.StripManagedSection(existingHosts);
+        await File.WriteAllTextAsync(_backupFilePath, cleanBaseline, ct).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryFlushDnsCacheAsync(CancellationToken ct)
+    {
+        if (_dnsFlushOverride is not null)
+        {
+            try
+            {
+                return await _dnsFlushOverride(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         try
         {
             using var proc = Process.Start(new ProcessStartInfo
