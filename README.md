@@ -2,32 +2,28 @@
 
 A native Windows desktop productivity, focus timer, and digital wellbeing application built with **C#**, **.NET 10**, **WPF (MVVM)**, and **SQLite**, inspired by the Android app **Regain** (EpowerX Labs).
 
-## Current Features
+## Current Status — Version 0.3.0 (Milestone 2 Functional Blocking)
 
-### Focus & Dashboard (Verified & Active)
-- **Polished Starry-Night Dashboard:** Multi-layered twinkling `StarfieldCanvas` with subtle constellations, prominent `Viewbox`-scaled `CircularProgressRing` with orbital dial ticks, smooth tab transitions, active bottom navigation highlights, and mood-reactive **Rega** mascot companion.
-- **Wall-Clock Resilient Focus Timer Engine (`Regain.Core`):**
-  - Supports **Countdown**, **Pomodoro** (atomic focus -> break -> completion catch-up), and **Stopwatch** modes.
-  - Uses UTC wall-clock deadline math (`ITimeProvider`) so elapsed and remaining time stay accurate even when minimized or hidden to the system tray.
-  - **Pause & Resume**, **Take a Break**, **End Break & Resume**, and **Strict Lock** (enforceable at start or mid-session, locking `Reset` and `Finish & Save` until completion).
-  - Synchronous active-timer snapshot flush on window closing/exit for reliable restart recovery.
-- **Activities, Schedules, History & Persistent Settings (`Regain.Data`):**
-  - SQLite storage at `%LocalAppData%\RegainWindows\regain.db` with seeded activities, study schedules, session logs, streak calculation, and persistent user preferences.
-- **Windows Tray & Completion Alerts:** Optional minimize-to-tray behavior and balloon + audio notifications on completion.
+### Core Focus & Dashboard
+- **Starry-Night WPF Dashboard:** Twinkling `StarfieldCanvas`, responsive `CircularProgressRing`, mood-reactive **Rega** companion, smooth tab transitions, and active bottom navigation across `Focus`, `Blocker`, `Schedules`, `History`, and `Settings`.
+- **Wall-Clock Resilient Timer Engine (`Regain.Core`):** Countdown, Pomodoro (atomic focus -> break catch-up), Stopwatch, Pause/Resume, Break countdown & early return, Strict Lock (pre-start or mid-session), and synchronous snapshot persistence on exit.
+- **SQLite Persistence (`Regain.Data`):** Activities, Focus Sessions, Study Schedules, User Settings, Active Timer Snapshots, Blocked Apps, and Blocked Websites stored at `%LocalAppData%\RegainWindows\regain.db`.
 
-### Application & Website Blocking Preparation (Milestone 2 Foundation)
-- **Application Blocking Module:**
-  - Live non-destructive foreground window detection (`Win32ForegroundAppDetector` via `GetForegroundWindow` / `GetWindowThreadProcessId`).
-  - `SystemProcessSafetyGuard` blocks adding or targeting system-critical Windows processes (`csrss`, `svchost`, `lsass`, `explorer`, `regain`, etc.).
-  - SQLite-persisted distracting app list (`BlockedApps`), focus-session & schedule policy evaluator (`BlockingPolicyEvaluator`), and previewable `BlockingOverlayWindow` with an **Emergency Exit (Allow Once)** button.
-  - *Note:* Automatic background killing/suspending of running processes is intentionally not enabled yet until full enforcement UI/UX is finalized.
-- **Website Blocking Module:**
-  - SQLite-persisted custom domain blacklist (`BlockedWebsites`) with categories (`SocialMedia`, `ShortFormVideo`, `Entertainment`, `Gaming`, `News`, `AdultContent`, `Custom`).
-  - Dry-run hosts-block preview (`HostsBlockFormatter`) and `HostsWebsiteBlockerService` enforcing **explicit user consent**, **Administrator UAC check**, backup creation (`%LocalAppData%\RegainWindows\backups\hosts.pre-regain.bak`), and clean restoration removing only Regain-managed entries.
+### Functional Application Blocking
+- **Event-Driven Foreground Monitoring:** `Win32ForegroundWindowWatcher` (`SetWinEventHook`) continuously monitors foreground window switches regardless of the active tab or minimized/tray state, paired with a lightweight 1s cooldown/process-exit check.
+- **Non-Destructive Enforcement:** Displays `BlockingOverlayWindow` (Regain Shield) showing the blocked app, remaining focus time, **Return to Focus**, and **Emergency Exit (Allow Once • 5m)**.
+- **Allow Once Lifecycle:** Allows the chosen app temporarily for 5 minutes OR until the allowed process exits, then resumes enforcement automatically. Prevents duplicate overlay windows.
+- **Safety Guarantees:** `SystemProcessSafetyGuard` protects Windows system-critical, security (`msmpeng`, `smartscreen`, `securityhealthservice`), and accessibility (`narrator`, `magnify`, `osk`, `tabtip`) processes, and never aggressively terminates processes.
+
+### Functional Website Blocking
+- **Focus & Scheduled Hosts Enforcement:** `WebsiteBlockingCoordinator` reconciles active website rules with `HostsWebsiteBlockerService` across focus sessions, pauses, breaks, completions, schedules, and restart recovery.
+- **Safety & Consent Guards:** Requires explicit user consent (`WebsiteBlockingConsentGranted`) and Administrator privileges before touching `%SystemRoot%\System32\drivers\etc\hosts`.
+- **Clean Restoration & DNS Flush:** Creates a baseline backup (`%LocalAppData%\RegainWindows\backups\hosts.pre-regain.bak`), modifies only `# BEGIN REGAIN MANAGED BLOCKS ... # END REGAIN MANAGED BLOCKS` (preserving unrelated entries), and runs `ipconfig /flushdns` after successful updates.
 
 ## Prerequisites & Running
 
 - **.NET 10 SDK** (`10.0.404` or newer, Windows x64)
+- *(Optional for local hosts-file website blocking)* Run elevated as Administrator after enabling explicit consent in the Blocker tab.
 
 ```powershell
 dotnet build Regain.slnx --configuration Release

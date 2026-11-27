@@ -1,23 +1,21 @@
 # Changelog
 
+## [0.3.0] - 2026-11-27 — Milestone 2 Functional App & Website Blocking
+### Added
+- Implemented continuous event-driven foreground monitoring via `Win32ForegroundWindowWatcher` (`SetWinEventHook`) and `Win32ProcessPresenceChecker`.
+- Implemented `AppBlockingCoordinator` with automatic overlay activation during focus sessions and active schedules, duplicate-overlay guard, live remaining-time updates, and **Emergency Exit (Allow Once)** 5-minute cooldown + automatic re-arming when the allowed app closes.
+- Expanded `SystemProcessSafetyGuard` to explicitly protect Windows security and accessibility tools (`narrator`, `magnify`, `osk`, `tabtip`, `atbroker`, `msmpeng`, `smartscreen`, `securityhealthservice`, etc.).
+- Implemented `WebsiteBlockingCoordinator` for automatic focus & scheduled website blocking, restart-recovery cleanup, pause/resume reconciliation, and automatic restoration on completion/exit.
+- Added safe DNS cache flushing (`ipconfig /flushdns`) and resilient error handling to `HostsWebsiteBlockerService`.
+- Added 8 comprehensive automated tests in `EnforcementCoordinatorTests` (total 30 tests across the solution).
+
 ## [0.2.0] - 2026-11-27 — Review Fixes, Dashboard Polish & Blocker Preparation
 ### Fixed
-- Fixed asynchronous `OnExit` snapshot flush race by flushing active timer snapshots synchronously on `MainWindow.Closing` and `App.OnExit`.
-- Fixed Pomodoro snapshot restore catch-up when both focus and break durations have already elapsed while the app was closed.
-- Fixed `IsStrictLockChecked` checkbox mid-session synchronization so checking Strict Lock while running immediately locks `FocusTimerEngine`.
-- Added periodic 30-second schedule banner refresh in background ticks and visual Enabled/Auto-Lock badges on schedule items.
+- Synchronous exit snapshot flush, atomic Pomodoro catch-up, mid-session Strict Lock sync, and periodic schedule summary refresh.
 
 ### Improved
-- Upgraded `StarfieldCanvas` with subtle twinkling stars, dual celestial radial glows, and constellation lines.
-- Upgraded `CircularProgressRing` with orbital dial ticks, `Viewbox` responsive scaling, and live focused/break sub-status readout.
-- Added mood-reactive Rega mascot eyes/aura states, smooth tab entrance transitions, and active-tab bottom navigation indicators.
-
-### Added (Prepared Modules)
-- **Application Blocking Module:** `BlockedAppRule`, `SystemProcessSafetyGuard`, `BlockingPolicyEvaluator`, `Win32ForegroundAppDetector`, `SqliteBlockedAppRepository`, `BlockingOverlayWindow` (with Emergency Exit), and Blocker UI tab.
-- **Website Blocking Module:** `BlockedWebsiteRule`, `WebsiteCategory`, `HostsBlockFormatter`, `HostsWebsiteBlockerService` (requiring explicit user consent + Administrator elevation + clean hosts backup/restore), and `SqliteBlockedWebsiteRepository`.
-- Added 13 new unit test assertions (`BlockingAndRegressionTests`) covering Pomodoro catch-up, mid-session lock, system-process safety guard, policy evaluation, hosts formatting/restoration, and SQLite blocking repositories.
+- Twinkling starfield, orbital progress ring, mood-reactive Rega mascot, tab transitions, and Blocker UI tab.
 
 ## [0.1.0] - 2026-11-27 — Milestone 1
 ### Added
-- Created `.NET 10` multi-project WPF MVVM solution (`Regain.Core`, `Regain.Data`, `Regain.Desktop`, `Regain.Tests`).
-- Implemented wall-clock `FocusTimerEngine`, SQLite persistence, dark starry-night dashboard, Rega mascot, tray alerts, and 9 xUnit tests.
+- Created `.NET 10` WPF MVVM solution (`Regain.Core`, `Regain.Data`, `Regain.Desktop`, `Regain.Tests`) with wall-clock `FocusTimerEngine` and SQLite persistence.
