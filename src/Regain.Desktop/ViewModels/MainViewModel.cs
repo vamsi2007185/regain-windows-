@@ -35,15 +35,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly IBlockedAppRepository _blockedAppRepo;
     private readonly IBlockedWebsiteRepository _blockedWebsiteRepo;
     private readonly IForegroundAppDetector _foregroundDetector;
+    private readonly IProcessPresenceChecker _processChecker;
     private readonly IWebsiteBlockerDriver _websiteDriver;
     private readonly WindowsTrayNotificationService _notificationService;
+    private readonly Win32ForegroundWindowWatcher _foregroundWatcher;
     private readonly FocusTimerEngine _engine;
+    private readonly AppBlockingCoordinator _appBlocker;
+    private readonly WebsiteBlockingCoordinator _websiteCoordinator;
     private readonly System.Timers.Timer _backgroundTimer;
     private readonly SynchronizationContext? _uiContext;
 
+    private BlockingOverlayWindow? _activeOverlay;
     private DateTime _lastSnapshotPersistUtc = DateTime.MinValue;
     private DateTime _lastScheduleRefreshUtc = DateTime.MinValue;
-    private DateTime _lastForegroundPollUtc = DateTime.MinValue;
+    private DateTime _lastAllowOnceCheckUtc = DateTime.MinValue;
+    private DateTime _lastForegroundTabPollUtc = DateTime.MinValue;
     private bool _disposed;
 
     private NavigationTab _activeTab = NavigationTab.Focus;
@@ -109,8 +115,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IBlockedAppRepository blockedAppRepo,
         IBlockedWebsiteRepository blockedWebsiteRepo,
         IForegroundAppDetector foregroundDetector,
+        IProcessPresenceChecker processChecker,
         IWebsiteBlockerDriver websiteDriver,
-        WindowsTrayNotificationService notificationService)
+        WindowsTrayNotificationService notificationService,
+        Win32ForegroundWindowWatcher foregroundWatcher)
     {
         _database = database;
         _activityRepo = activityRepo;
@@ -121,14 +129,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _blockedAppRepo = blockedAppRepo;
         _blockedWebsiteRepo = blockedWebsiteRepo;
         _foregroundDetector = foregroundDetector;
+        _processChecker = processChecker;
         _websiteDriver = websiteDriver;
         _notificationService = notificationService;
+        _foregroundWatcher = foregroundWatcher;
         _uiContext = SynchronizationContext.Current;
 
         _engine = new FocusTimerEngine();
         _engine.SessionCompleted += OnEngineSessionCompleted;
         _engine.BreakCompleted += OnEngineBreakCompleted;
         _engine.FocusPhaseCompletedForBreak += OnEngineFocusPhaseCompletedForBreak;
+
+        _appBlocker = new AppBlockingCoordinator();
+        _websiteCoordinator = new WebsiteBlockingCoordinator(websiteDriver);
+        _foregroundWatcher.ForegroundChanged += OnForegroundWindowChanged;
 
         NavigateCommand = new RelayCommand<string>(tab =>
         {
@@ -298,6 +312,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 {
                     _engine.EnableStrictLock();
                     _ = SaveSnapshotSafeAsync();
+                    _ = ReconcileBlockingPolicyAsync();
                     StatusBanner = "Strict Lock enabled on active session.";
                 }
                 RefreshDisplayState();
@@ -520,7 +535,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             if (SetProperty(ref _websiteBlockingConsentGranted, value))
             {
-                _ = PersistWebsiteConsentAsync(value);
+                _ = OnWebsiteConsentChangedAsync(value);
             }
         }
     }
@@ -641,21 +656,27 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool CanStopEarly => _engine.IsSessionActive && !_engine.IsStrictLocked;
     public bool CanReset => (!_engine.IsSessionActive || !_engine.IsStrictLocked) && _engine.Phase != TimerPhase.Idle;
 
-    public WpfBrush RingAccentBrush
+    private static readonly WpfBrush BreakRingBrush = CreateFrozenBrush("#10B981");
+    private static readonly WpfBrush LockedRingBrush = CreateFrozenBrush("#F59E0B");
+    private static readonly WpfBrush PausedRingBrush = CreateFrozenBrush("#94A3B8");
+    private static readonly WpfBrush CompletedRingBrush = CreateFrozenBrush("#38BDF8");
+    private static readonly WpfBrush FocusRingBrush = CreateFrozenBrush("#7C6BFF");
+
+    private static WpfBrush CreateFrozenBrush(string hex)
     {
-        get
-        {
-            var hex = _engine.Phase switch
-            {
-                TimerPhase.OnBreak or TimerPhase.PausedBreak => "#10B981",
-                TimerPhase.Focusing when _engine.IsStrictLocked => "#F59E0B",
-                TimerPhase.PausedFocus => "#94A3B8",
-                TimerPhase.Completed => "#38BDF8",
-                _ => "#7C6BFF"
-            };
-            return new SolidColorBrush((MediaColor)System.Windows.Media.ColorConverter.ConvertFromString(hex));
-        }
+        var b = new SolidColorBrush((MediaColor)System.Windows.Media.ColorConverter.ConvertFromString(hex));
+        b.Freeze();
+        return b;
     }
+
+    public WpfBrush RingAccentBrush => _engine.Phase switch
+    {
+        TimerPhase.OnBreak or TimerPhase.PausedBreak => BreakRingBrush,
+        TimerPhase.Focusing when _engine.IsStrictLocked => LockedRingBrush,
+        TimerPhase.PausedFocus => PausedRingBrush,
+        TimerPhase.Completed => CompletedRingBrush,
+        _ => FocusRingBrush
+    };
 
     public async Task InitializeAsync()
     {
@@ -689,8 +710,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         RefreshScheduleSummary();
         PollForegroundApp();
-        RefreshBlockingPolicyPreview();
         RefreshDisplayState();
+        await ReconcileBlockingPolicyAsync();
+        EvaluateForegroundAppBlocking();
         _backgroundTimer.Start();
     }
 
@@ -706,19 +728,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var focusDur = TimeSpan.FromMinutes(FocusDurationMinutes);
         var breakDur = TimeSpan.FromMinutes(BreakDurationMinutes);
 
+        _appBlocker.ClearAllAllowOncePasses();
         _engine.StartFocus(focusDur, SelectedMode, SelectedActivity, IsStrictLockChecked, breakDur);
         _ = SaveSnapshotSafeAsync();
-        RefreshBlockingPolicyPreview();
+        _ = ReconcileBlockingPolicyAsync();
         RefreshDisplayState();
+        EvaluateForegroundAppBlocking();
     }
 
     private void PauseTimer()
     {
         if (_engine.Pause())
         {
-            StatusBanner = "Session paused. Your remaining time is preserved.";
+            StatusBanner = _engine.IsStrictLocked
+                ? "Session paused (Strict Lock keeps blocking active)."
+                : "Session paused. Your remaining time is preserved.";
             _ = SaveSnapshotSafeAsync();
-            RefreshBlockingPolicyPreview();
+            _ = ReconcileBlockingPolicyAsync();
             RefreshDisplayState();
         }
     }
@@ -729,8 +755,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             StatusBanner = string.Empty;
             _ = SaveSnapshotSafeAsync();
-            RefreshBlockingPolicyPreview();
+            _ = ReconcileBlockingPolicyAsync();
             RefreshDisplayState();
+            EvaluateForegroundAppBlocking();
         }
     }
 
@@ -740,7 +767,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             StatusBanner = $"Break started ({BreakDurationMinutes}m). Focus resumes automatically when the break ends.";
             _ = SaveSnapshotSafeAsync();
-            RefreshBlockingPolicyPreview();
+            _ = ReconcileBlockingPolicyAsync();
             RefreshDisplayState();
         }
     }
@@ -751,8 +778,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             StatusBanner = "Break ended — back in focus.";
             _ = SaveSnapshotSafeAsync();
-            RefreshBlockingPolicyPreview();
+            _ = ReconcileBlockingPolicyAsync();
             RefreshDisplayState();
+            EvaluateForegroundAppBlocking();
         }
     }
 
@@ -764,6 +792,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsStrictLockChecked));
             StatusBanner = "Strict Lock enabled. Reset & early stop are locked until completion.";
             _ = SaveSnapshotSafeAsync();
+            _ = ReconcileBlockingPolicyAsync();
             RefreshDisplayState();
         }
     }
@@ -775,8 +804,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             StatusBanner = "Strict Lock is active — cannot end session early.";
             return;
         }
+        _appBlocker.ClearAllAllowOncePasses();
+        CloseActiveOverlayIfOpen(OverlayResolution.ReturnToFocus);
         StatusBanner = "Session saved to history.";
-        RefreshBlockingPolicyPreview();
+        _ = ReconcileBlockingPolicyAsync();
         RefreshDisplayState();
     }
 
@@ -788,9 +819,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        _appBlocker.ClearAllAllowOncePasses();
+        CloseActiveOverlayIfOpen(OverlayResolution.ReturnToFocus);
         StatusBanner = string.Empty;
         _ = _snapshotRepo.ClearAsync();
-        RefreshBlockingPolicyPreview();
+        _ = ReconcileBlockingPolicyAsync();
         RefreshDisplayState();
     }
 
@@ -845,7 +878,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Schedules.Add(schedule);
         NewScheduleTitle = string.Empty;
         RefreshScheduleSummary();
-        RefreshBlockingPolicyPreview();
+        await ReconcileBlockingPolicyAsync();
         StatusBanner = $"Schedule '{schedule.Title}' saved.";
     }
 
@@ -855,7 +888,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         schedule.IsEnabled = !schedule.IsEnabled;
         await _scheduleRepo.UpsertAsync(schedule);
         RefreshScheduleSummary();
-        RefreshBlockingPolicyPreview();
+        await ReconcileBlockingPolicyAsync();
         var idx = Schedules.IndexOf(schedule);
         if (idx >= 0)
         {
@@ -870,7 +903,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         await _scheduleRepo.DeleteAsync(schedule.Id);
         Schedules.Remove(schedule);
         RefreshScheduleSummary();
-        RefreshBlockingPolicyPreview();
+        await ReconcileBlockingPolicyAsync();
     }
 
     private void ApplySchedule(StudySchedule? schedule)
@@ -947,7 +980,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         await _blockedAppRepo.UpsertAsync(rule);
         await ReloadBlockingRulesAsync();
-        RefreshBlockingPolicyPreview();
+        await ReconcileBlockingPolicyAsync();
         StatusBanner = $"Added '{rule.ProcessName}.exe' to distraction app rules.";
     }
 
@@ -957,7 +990,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         rule.IsEnabled = !rule.IsEnabled;
         await _blockedAppRepo.UpsertAsync(rule);
         await ReloadBlockingRulesAsync();
-        RefreshBlockingPolicyPreview();
+        await ReconcileBlockingPolicyAsync();
     }
 
     private async Task DeleteBlockedAppAsync(BlockedAppRule? rule)
@@ -965,7 +998,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (rule is null) return;
         await _blockedAppRepo.DeleteAsync(rule.Id);
         BlockedApps.Remove(rule);
-        RefreshBlockingPolicyPreview();
+        await ReconcileBlockingPolicyAsync();
     }
 
     private async Task AddBlockedWebsiteAsync()
@@ -982,7 +1015,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         await _blockedWebsiteRepo.UpsertAsync(rule);
         NewBlockedDomain = string.Empty;
         await ReloadBlockingRulesAsync();
-        RefreshBlockingPolicyPreview();
+        await ReconcileBlockingPolicyAsync();
         StatusBanner = $"Added '{rule.Domain}' ({rule.Category}) to website blocklist.";
     }
 
@@ -992,7 +1025,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         rule.IsEnabled = !rule.IsEnabled;
         await _blockedWebsiteRepo.UpsertAsync(rule);
         await ReloadBlockingRulesAsync();
-        RefreshBlockingPolicyPreview();
+        await ReconcileBlockingPolicyAsync();
     }
 
     private async Task DeleteBlockedWebsiteAsync(BlockedWebsiteRule? rule)
@@ -1000,18 +1033,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (rule is null) return;
         await _blockedWebsiteRepo.DeleteAsync(rule.Id);
         BlockedWebsites.Remove(rule);
-        RefreshBlockingPolicyPreview();
+        await ReconcileBlockingPolicyAsync();
     }
 
     private async Task ApplyWebsiteBlocklistAsync()
     {
-        var decision = BlockingPolicyEvaluator.Evaluate(
-            _engine.Phase,
-            Schedules,
-            BlockedApps,
-            BlockedWebsites,
-            DateTime.Now);
-
+        var decision = EvaluateCurrentPolicy();
         var domains = decision.BlockedWebsites.Select(w => w.Domain).ToList();
         if (domains.Count == 0)
         {
@@ -1035,7 +1062,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             ?? "Distraction App";
         var dialog = new BlockingOverlayWindow(
             target,
-            "Preview of the Regain Shield blocking screen. Active OS-level process termination is intentionally non-destructive in this build.",
+            "Preview of the Regain Shield blocking screen. Active sessions show this screen automatically when a blocked app becomes active.",
             FormattedTime);
         dialog.ShowDialog();
         StatusBanner = dialog.EmergencyExitRequested
@@ -1088,18 +1115,84 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task PersistWebsiteConsentAsync(bool consented)
+    private async Task OnWebsiteConsentChangedAsync(bool consented)
     {
         try
         {
             var settings = await _settingsRepo.GetAsync();
             settings.WebsiteBlockingConsentGranted = consented;
             await _settingsRepo.SaveAsync(settings);
+            await ReconcileBlockingPolicyAsync();
         }
         catch
         {
             // Non-fatal setting sync.
         }
+    }
+
+    private void OnForegroundWindowChanged(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        if (_uiContext is not null) _uiContext.Post(_ => EvaluateForegroundAppBlocking(), null);
+        else EvaluateForegroundAppBlocking();
+    }
+
+    private void EvaluateForegroundAppBlocking()
+    {
+        if (_disposed) return;
+
+        var policy = EvaluateCurrentPolicy();
+        var fg = _foregroundDetector.GetCurrentForegroundApp();
+        var trigger = _appBlocker.EvaluateForeground(fg, policy, _processChecker);
+
+        if (!trigger.ShouldShowOverlay || trigger.MatchedRule is null || trigger.ForegroundApp is null)
+        {
+            return;
+        }
+
+        ShowEnforcementOverlay(trigger.MatchedRule, trigger.ForegroundApp, policy);
+    }
+
+    private void ShowEnforcementOverlay(BlockedAppRule rule, ForegroundAppInfo fg, ActiveBlockingDecision policy)
+    {
+        if (_activeOverlay is not null)
+        {
+            return; // Guard against duplicate overlay windows.
+        }
+
+        string reason = policy.IsFocusSessionBlockingActive
+            ? $"{rule.DisplayName} ({fg.ProcessName}.exe) is blocked while your focus session is active."
+            : $"{rule.DisplayName} ({fg.ProcessName}.exe) is blocked by your active study schedule.";
+
+        var overlay = new BlockingOverlayWindow(rule.DisplayName, reason, FormattedTime);
+        _activeOverlay = overlay;
+        overlay.Closed += (_, _) =>
+        {
+            bool emergency = overlay.EmergencyExitRequested;
+            _activeOverlay = null;
+            _appBlocker.ResolveOverlay(emergency ? OverlayResolution.AllowOnce : OverlayResolution.ReturnToFocus);
+
+            if (emergency)
+            {
+                StatusBanner = $"Emergency Exit: '{rule.DisplayName}' allowed once (5 min cooldown or until closed).";
+            }
+            else
+            {
+                _notificationService.RestoreWindow();
+            }
+        };
+
+        overlay.Show();
+        overlay.Activate();
+    }
+
+    private void CloseActiveOverlayIfOpen(OverlayResolution resolution)
+    {
+        if (_activeOverlay is null) return;
+        var overlay = _activeOverlay;
+        _activeOverlay = null;
+        _appBlocker.ResolveOverlay(resolution);
+        overlay.Close();
     }
 
     private void OnBackgroundTick(object? sender, ElapsedEventArgs e)
@@ -1113,30 +1206,58 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _ = SaveSnapshotSafeAsync();
         }
 
-        bool shouldRefreshSchedule = (nowUtc - _lastScheduleRefreshUtc).TotalSeconds >= 30;
+        bool shouldRefreshSchedule = (nowUtc - _lastScheduleRefreshUtc).TotalSeconds >= 15;
         if (shouldRefreshSchedule)
         {
             _lastScheduleRefreshUtc = nowUtc;
         }
 
-        bool shouldPollForeground = ActiveTab == NavigationTab.Blocker && (nowUtc - _lastForegroundPollUtc).TotalSeconds >= 2;
-        if (shouldPollForeground)
+        bool shouldCheckAllowOnceOrPolicy = (nowUtc - _lastAllowOnceCheckUtc).TotalSeconds >= 1;
+        if (shouldCheckAllowOnceOrPolicy)
         {
-            _lastForegroundPollUtc = nowUtc;
+            _lastAllowOnceCheckUtc = nowUtc;
+        }
+
+        bool shouldPollForegroundTab = ActiveTab == NavigationTab.Blocker && (nowUtc - _lastForegroundTabPollUtc).TotalSeconds >= 2;
+        if (shouldPollForegroundTab)
+        {
+            _lastForegroundTabPollUtc = nowUtc;
+        }
+
+        bool isRunningTimer = _engine.Phase is TimerPhase.Focusing or TimerPhase.OnBreak;
+
+        if (!isRunningTimer && !shouldRefreshSchedule && !shouldCheckAllowOnceOrPolicy && !shouldPollForegroundTab)
+        {
+            return;
         }
 
         void UpdateUi()
         {
+            if (isRunningTimer)
+            {
+                RefreshDisplayState();
+            }
+
+            if (_activeOverlay is not null)
+            {
+                _activeOverlay.UpdateRemainingTime(FormattedTime);
+            }
+
             if (shouldRefreshSchedule)
             {
                 RefreshScheduleSummary();
-                RefreshBlockingPolicyPreview();
+                _ = ReconcileBlockingPolicyAsync();
             }
-            if (shouldPollForeground)
+
+            if (shouldCheckAllowOnceOrPolicy && (_appBlocker.HasActiveAllowOncePasses || _activeOverlay is null))
+            {
+                EvaluateForegroundAppBlocking();
+            }
+
+            if (shouldPollForegroundTab)
             {
                 PollForegroundApp();
             }
-            RefreshDisplayState();
         }
 
         if (_uiContext is not null) _uiContext.Post(_ => UpdateUi(), null);
@@ -1147,13 +1268,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         void Handle()
         {
+            _appBlocker.ClearAllAllowOncePasses();
+            CloseActiveOverlayIfOpen(OverlayResolution.ReturnToFocus);
             _ = PersistCompletedSessionAsync(record);
+            _ = ReconcileBlockingPolicyAsync();
             _notificationService.NotifyFocusCompleted(
                 record.ActivityName,
                 Math.Max(1, record.FocusedSeconds / 60),
                 SettingsPlaySound);
             StatusBanner = $"Completed {record.ActivityName} ({record.FocusedSeconds / 60}m focused). Saved to history!";
-            RefreshBlockingPolicyPreview();
             RefreshDisplayState();
         }
 
@@ -1173,8 +1296,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 ? "Break finished — your focus timer has resumed!"
                 : "Break finished!";
             _ = SaveSnapshotSafeAsync();
-            RefreshBlockingPolicyPreview();
+            _ = ReconcileBlockingPolicyAsync();
             RefreshDisplayState();
+            if (autoResumedFocus)
+            {
+                EvaluateForegroundAppBlocking();
+            }
         }
 
         if (_uiContext is not null) _uiContext.Post(_ => Handle(), null);
@@ -1185,13 +1312,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         void Handle()
         {
+            CloseActiveOverlayIfOpen(OverlayResolution.ReturnToFocus);
             _notificationService.NotifyFocusCompleted(
                 SelectedActivity?.Name ?? "Pomodoro",
                 FocusDurationMinutes,
                 SettingsPlaySound);
             StatusBanner = "Pomodoro focus complete — enjoy your break!";
             _ = SaveSnapshotSafeAsync();
-            RefreshBlockingPolicyPreview();
+            _ = ReconcileBlockingPolicyAsync();
             RefreshDisplayState();
         }
 
@@ -1235,6 +1363,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (snap is null)
             {
                 _snapshotRepo.ClearAsync().GetAwaiter().GetResult();
+
+                // Restore clean hosts on exit if no active session/schedule remains.
+                var decision = EvaluateCurrentPolicy();
+                if (!decision.IsFocusSessionBlockingActive && !decision.IsScheduledBlockingActive)
+                {
+                    _websiteCoordinator.ReconcileAsync(decision, WebsiteBlockingConsentGranted).GetAwaiter().GetResult();
+                }
             }
             else
             {
@@ -1335,14 +1470,44 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             : "No schedules enabled";
     }
 
-    private void RefreshBlockingPolicyPreview()
+    private ActiveBlockingDecision EvaluateCurrentPolicy()
     {
-        var decision = BlockingPolicyEvaluator.Evaluate(
+        return BlockingPolicyEvaluator.Evaluate(
             _engine.Phase,
             Schedules,
             BlockedApps,
             BlockedWebsites,
-            DateTime.Now);
+            DateTime.Now,
+            _engine.IsStrictLocked);
+    }
+
+    private async Task ReconcileBlockingPolicyAsync()
+    {
+        RefreshBlockingPolicyPreview();
+
+        var decision = EvaluateCurrentPolicy();
+        if (!decision.IsFocusSessionBlockingActive && !decision.IsScheduledBlockingActive)
+        {
+            CloseActiveOverlayIfOpen(OverlayResolution.ReturnToFocus);
+        }
+
+        try
+        {
+            var outcome = await _websiteCoordinator.ReconcileAsync(decision, WebsiteBlockingConsentGranted);
+            if (outcome.Changed && !string.IsNullOrWhiteSpace(outcome.StatusMessage))
+            {
+                StatusBanner = outcome.StatusMessage;
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusBanner = $"Website blocker error: {ex.Message}";
+        }
+    }
+
+    private void RefreshBlockingPolicyPreview()
+    {
+        var decision = EvaluateCurrentPolicy();
 
         var previewDomains = decision.BlockedWebsites.Count > 0
             ? decision.BlockedWebsites.Select(w => w.Domain)
@@ -1350,7 +1515,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         HostsPreviewText = _websiteDriver.PreviewManagedSection(previewDomains);
         ActiveBlockingSummary = decision.IsFocusSessionBlockingActive || decision.IsScheduledBlockingActive
-            ? $"Policy active ({decision.BlockedApps.Count} app(s), {decision.BlockedWebsites.Count} site(s) matched)"
+            ? $"Shield ACTIVE ({decision.BlockedApps.Count} app(s), {decision.BlockedWebsites.Count} site(s) enforced)"
             : $"Standby ({BlockedApps.Count(a => a.IsEnabled)} app rule(s), {BlockedWebsites.Count(w => w.IsEnabled)} site rule(s) armed)";
     }
 
@@ -1430,8 +1595,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _foregroundWatcher.ForegroundChanged -= OnForegroundWindowChanged;
+        _foregroundWatcher.Dispose();
         _backgroundTimer.Stop();
         _backgroundTimer.Dispose();
+        _activeOverlay?.Close();
         _notificationService.Dispose();
     }
 }

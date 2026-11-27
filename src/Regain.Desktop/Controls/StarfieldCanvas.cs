@@ -23,11 +23,27 @@ public sealed class StarfieldCanvas : FrameworkElement
     private readonly DispatcherTimer _twinkleTimer;
     private double _tickPhase;
 
+    private static readonly WpfBrush[] WhitePalette = BuildPalette(248, 250, 252);
+    private static readonly WpfBrush[] TintPalette = BuildPalette(165, 180, 252);
+    private static readonly WpfPen ConstellationPen = CreateFrozenPen(WpfColor.FromArgb(26, 165, 180, 252), 1.0);
+    private static readonly RadialGradientBrush PrimaryNebula = CreateFrozenRadial(
+        WpfColor.FromArgb(56, 108, 92, 231),
+        WpfColor.FromArgb(0, 10, 15, 35),
+        new WpfPoint(0.36, 0.44),
+        0.48,
+        0.52);
+    private static readonly RadialGradientBrush HorizonNebula = CreateFrozenRadial(
+        WpfColor.FromArgb(30, 56, 189, 248),
+        WpfColor.FromArgb(0, 7, 11, 24),
+        new WpfPoint(0.82, 0.78),
+        0.40,
+        0.40);
+
     public StarfieldCanvas()
     {
         IsHitTestVisible = false;
         var rng = new Random(4219);
-        for (int i = 0; i < 150; i++)
+        for (int i = 0; i < 140; i++)
         {
             _stars.Add(new Star(
                 rng.NextDouble(),
@@ -36,16 +52,16 @@ public sealed class StarfieldCanvas : FrameworkElement
                 (byte)rng.Next(55, 220),
                 rng.NextDouble() * Math.PI * 2.0,
                 i % 6 == 0,
-                i % 4 == 0));
+                i % 5 == 0));
         }
 
         _twinkleTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(120)
+            Interval = TimeSpan.FromMilliseconds(500)
         };
         _twinkleTimer.Tick += (_, _) =>
         {
-            _tickPhase += 0.14;
+            _tickPhase += 0.35;
             InvalidateVisual();
         };
         Loaded += (_, _) => _twinkleTimer.Start();
@@ -57,39 +73,16 @@ public sealed class StarfieldCanvas : FrameworkElement
         base.OnRender(dc);
         if (ActualWidth <= 0 || ActualHeight <= 0) return;
 
-        // Primary celestial nebula glow behind the focus ring
-        var nebula = new RadialGradientBrush(
-            WpfColor.FromArgb(56, 108, 92, 231),
-            WpfColor.FromArgb(0, 10, 15, 35))
-        {
-            Center = new WpfPoint(0.36, 0.44),
-            GradientOrigin = new WpfPoint(0.36, 0.44),
-            RadiusX = 0.48,
-            RadiusY = 0.52
-        };
-        dc.DrawRectangle(nebula, null, new Rect(0, 0, ActualWidth, ActualHeight));
+        dc.DrawRectangle(PrimaryNebula, null, new Rect(0, 0, ActualWidth, ActualHeight));
+        dc.DrawRectangle(HorizonNebula, null, new Rect(0, 0, ActualWidth, ActualHeight));
 
-        // Secondary teal horizon glow
-        var horizonGlow = new RadialGradientBrush(
-            WpfColor.FromArgb(30, 56, 189, 248),
-            WpfColor.FromArgb(0, 7, 11, 24))
-        {
-            Center = new WpfPoint(0.82, 0.78),
-            GradientOrigin = new WpfPoint(0.82, 0.78),
-            RadiusX = 0.40,
-            RadiusY = 0.40
-        };
-        dc.DrawRectangle(horizonGlow, null, new Rect(0, 0, ActualWidth, ActualHeight));
-
-        // Subtle constellation lines in upper-right quadrant
-        var constPen = new WpfPen(new SolidColorBrush(WpfColor.FromArgb(26, 165, 180, 252)), 1.0);
         var c1 = new WpfPoint(ActualWidth * 0.72, ActualHeight * 0.14);
         var c2 = new WpfPoint(ActualWidth * 0.79, ActualHeight * 0.19);
         var c3 = new WpfPoint(ActualWidth * 0.85, ActualHeight * 0.13);
         var c4 = new WpfPoint(ActualWidth * 0.90, ActualHeight * 0.22);
-        dc.DrawLine(constPen, c1, c2);
-        dc.DrawLine(constPen, c2, c3);
-        dc.DrawLine(constPen, c3, c4);
+        dc.DrawLine(ConstellationPen, c1, c2);
+        dc.DrawLine(ConstellationPen, c2, c3);
+        dc.DrawLine(ConstellationPen, c3, c4);
 
         foreach (var star in _stars)
         {
@@ -100,9 +93,8 @@ public sealed class StarfieldCanvas : FrameworkElement
                 alpha = (byte)Math.Clamp((int)(star.BaseAlpha * wave), 25, 245);
             }
 
-            WpfBrush brush = star.IsTint
-                ? new SolidColorBrush(WpfColor.FromArgb(alpha, 165, 180, 252))
-                : new SolidColorBrush(WpfColor.FromArgb(alpha, 248, 250, 252));
+            int bucket = Math.Clamp(alpha / 16, 0, 15);
+            var brush = star.IsTint ? TintPalette[bucket] : WhitePalette[bucket];
 
             dc.DrawEllipse(
                 brush,
@@ -111,5 +103,40 @@ public sealed class StarfieldCanvas : FrameworkElement
                 star.Radius,
                 star.Radius);
         }
+    }
+
+    private static WpfBrush[] BuildPalette(byte r, byte g, byte b)
+    {
+        var arr = new WpfBrush[16];
+        for (int i = 0; i < 16; i++)
+        {
+            byte a = (byte)Math.Clamp(16 * i + 15, 20, 250);
+            var brush = new SolidColorBrush(WpfColor.FromArgb(a, r, g, b));
+            brush.Freeze();
+            arr[i] = brush;
+        }
+        return arr;
+    }
+
+    private static WpfPen CreateFrozenPen(WpfColor color, double thickness)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        var pen = new WpfPen(brush, thickness);
+        pen.Freeze();
+        return pen;
+    }
+
+    private static RadialGradientBrush CreateFrozenRadial(WpfColor inner, WpfColor outer, WpfPoint center, double rx, double ry)
+    {
+        var b = new RadialGradientBrush(inner, outer)
+        {
+            Center = center,
+            GradientOrigin = center,
+            RadiusX = rx,
+            RadiusY = ry
+        };
+        b.Freeze();
+        return b;
     }
 }

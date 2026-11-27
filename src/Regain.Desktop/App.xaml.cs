@@ -15,6 +15,7 @@ public partial class App : System.Windows.Application
 
         var database = new SqliteDatabase();
         var trayService = new WindowsTrayNotificationService();
+        var watcher = new Win32ForegroundWindowWatcher();
         _mainViewModel = new MainViewModel(
             database,
             new SqliteActivityRepository(database),
@@ -25,8 +26,10 @@ public partial class App : System.Windows.Application
             new SqliteBlockedAppRepository(database),
             new SqliteBlockedWebsiteRepository(database),
             new Win32ForegroundAppDetector(),
+            new Win32ProcessPresenceChecker(),
             new HostsWebsiteBlockerService(),
-            trayService);
+            trayService,
+            watcher);
 
         var window = new MainWindow(_mainViewModel, trayService);
         trayService.AttachWindow(window);
@@ -36,6 +39,7 @@ public partial class App : System.Windows.Application
         try
         {
             await _mainViewModel.InitializeAsync();
+            watcher.Start();
         }
         catch (Exception ex)
         {

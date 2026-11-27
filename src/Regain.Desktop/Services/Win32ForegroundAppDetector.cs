@@ -55,3 +55,105 @@ public sealed class Win32ForegroundAppDetector : IForegroundAppDetector
         }
     }
 }
+
+public sealed class Win32ProcessPresenceChecker : IProcessPresenceChecker
+{
+    public bool IsProcessRunning(string processName)
+    {
+        var normalized = SystemProcessSafetyGuard.NormalizeProcessName(processName);
+        if (string.IsNullOrWhiteSpace(normalized)) return false;
+
+        Process[] processes = [];
+        try
+        {
+            processes = Process.GetProcessesByName(normalized);
+            return processes.Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            foreach (var p in processes)
+            {
+                p.Dispose();
+            }
+        }
+    }
+}
+
+public sealed class Win32ForegroundWindowWatcher : IDisposable
+{
+    private const uint EventSystemForeground = 0x0003;
+    private const uint WinEventOutOfContext = 0x0000;
+
+    private delegate void WinEventDelegate(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        IntPtr hmodWinEventProc,
+        WinEventDelegate lpfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+    private readonly WinEventDelegate _callback;
+    private IntPtr _hookHandle;
+    private bool _disposed;
+
+    public event EventHandler? ForegroundChanged;
+
+    public Win32ForegroundWindowWatcher()
+    {
+        _callback = OnWinEvent;
+    }
+
+    public void Start()
+    {
+        if (_disposed || _hookHandle != IntPtr.Zero) return;
+        _hookHandle = SetWinEventHook(
+            EventSystemForeground,
+            EventSystemForeground,
+            IntPtr.Zero,
+            _callback,
+            0,
+            0,
+            WinEventOutOfContext);
+    }
+
+    private void OnWinEvent(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        ForegroundChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (_hookHandle != IntPtr.Zero)
+        {
+            UnhookWinEvent(_hookHandle);
+            _hookHandle = IntPtr.Zero;
+        }
+    }
+}

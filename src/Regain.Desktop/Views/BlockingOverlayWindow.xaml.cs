@@ -11,6 +11,11 @@ public partial class BlockingOverlayWindow : Window
         InitializeComponent();
         BlockedTargetText.Text = $"{blockedTarget} is blocked";
         ReasonText.Text = reason;
+        UpdateRemainingTime(remainingFocus);
+    }
+
+    public void UpdateRemainingTime(string remainingFocus)
+    {
         RemainingTimeText.Text = $"Remaining focus: {remainingFocus}";
     }
 

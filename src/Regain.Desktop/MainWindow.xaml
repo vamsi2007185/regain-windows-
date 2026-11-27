@@ -495,8 +495,8 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="Focus Shield — App &amp; Website Blocking Preparation" FontSize="19" FontWeight="Bold" />
-                                    <TextBlock Text="System-critical Windows processes are protected by SystemProcessSafetyGuard. Hosts-file edits require explicit user consent and Administrator elevation."
+                                    <TextBlock Text="Focus Shield — Automatic App &amp; Website Blocking" FontSize="19" FontWeight="Bold" />
+                                    <TextBlock Text="Foreground apps are monitored automatically across focus sessions and active schedules. System-critical, security, and accessibility processes are always protected; hosts-file edits require explicit consent and Administrator elevation."
                                                FontSize="12.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,4,12,0" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">

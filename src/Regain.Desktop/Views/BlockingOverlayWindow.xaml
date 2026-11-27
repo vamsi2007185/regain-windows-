@@ -3,14 +3,15 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:Regain.Desktop.Controls"
         Title="Regain Shield — Stay Focused"
-        Width="640"
-        Height="440"
+        Width="660"
+        Height="460"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
+        ShowInTaskbar="True"
         Topmost="True">
-    <Border CornerRadius="26" BorderBrush="#7C6BFF" BorderThickness="2" Background="#F2070C1D" Padding="28">
+    <Border CornerRadius="26" BorderBrush="#7C6BFF" BorderThickness="2" Background="#F5070C1D" Padding="28">
         <Grid>
             <controls:StarfieldCanvas />
 
@@ -34,13 +35,13 @@
                            HorizontalAlignment="Center"
                            TextAlignment="Center"
                            TextWrapping="Wrap"
-                           MaxWidth="480"
+                           MaxWidth="500"
                            Margin="0,10,0,18" />
 
                 <TextBlock x:Name="RemainingTimeText"
                            Text="Remaining focus: 24:10"
-                           FontSize="16"
-                           FontWeight="SemiBold"
+                           FontSize="18"
+                           FontWeight="Bold"
                            Foreground="#38BDF8"
                            HorizontalAlignment="Center"
                            Margin="0,0,0,26" />
@@ -50,7 +51,7 @@
                             Style="{StaticResource PrimaryButtonStyle}"
                             Click="OnReturnToFocusClick"
                             Margin="0,0,12,0" />
-                    <Button Content="Emergency Exit (Allow Once)"
+                    <Button Content="Emergency Exit (Allow Once • 5m)"
                             Style="{StaticResource PillButtonStyle}"
                             BorderBrush="#F59E0B"
                             Foreground="#FCD34D"
