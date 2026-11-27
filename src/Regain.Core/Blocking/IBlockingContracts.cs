@@ -32,8 +32,8 @@ public interface IWebsiteBlockerDriver
     bool HasManagedEntries();
     IReadOnlyList<string> GetManagedDomains();
     string PreviewManagedSection(IEnumerable<string> domains);
-    Task<WebsiteBlockOperationResult> ApplyBlocklistAsync(IEnumerable<string> domains, bool hasExplicitUserConsent, CancellationToken ct = default);
-    Task<WebsiteBlockOperationResult> RestoreNetworkSettingsAsync(bool hasExplicitUserConsent, CancellationToken ct = default);
+    Task<WebsiteBlockOperationResult> ApplyBlocklistAsync(IEnumerable<string> domains, CancellationToken ct = default);
+    Task<WebsiteBlockOperationResult> RestoreNetworkSettingsAsync(CancellationToken ct = default);
 }
 
 public sealed record WebsiteBlockOperationResult(
@@ -107,7 +107,18 @@ public static class HostsBlockFormatter
             return string.Empty;
         }
 
+        bool hasBegin = existingHostsContent.Contains(BeginMarker, StringComparison.Ordinal);
+        bool hasEnd = existingHostsContent.Contains(EndMarker, StringComparison.Ordinal);
         var lines = existingHostsContent.Replace("\r\n", "\n").Split('\n');
+
+        // Safety guard: never drop trailing user lines if EndMarker is missing/corrupted.
+        if (hasBegin && !hasEnd)
+        {
+            var safeLines = lines.Where(l => !l.Trim().Equals(BeginMarker, StringComparison.Ordinal));
+            var safeResult = string.Join(Environment.NewLine, safeLines).TrimEnd();
+            return string.IsNullOrEmpty(safeResult) ? string.Empty : safeResult + Environment.NewLine;
+        }
+
         var kept = new List<string>(lines.Length);
         bool insideBlock = false;
 
