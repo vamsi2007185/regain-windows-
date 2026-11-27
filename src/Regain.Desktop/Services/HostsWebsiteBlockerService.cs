@@ -120,20 +120,27 @@ public sealed class HostsWebsiteBlockerService : IWebsiteBlockerDriver
             : preview;
     }
 
-    public async Task<WebsiteBlockOperationResult> ApplyBlocklistAsync(
+    public Task<WebsiteBlockOperationResult> ApplyBlocklistAsync(
         IEnumerable<string> domains,
         bool hasExplicitUserConsent,
         CancellationToken ct = default)
     {
         if (!hasExplicitUserConsent)
         {
-            return new WebsiteBlockOperationResult(
+            return Task.FromResult(new WebsiteBlockOperationResult(
                 Succeeded: false,
                 RequiresElevation: false,
                 RequiresUserConsent: true,
-                Message: "Explicit user consent is required before modifying the Windows hosts file.");
+                Message: "Explicit user consent is required before modifying the Windows hosts file."));
         }
 
+        return ApplyBlocklistAsync(domains, ct);
+    }
+
+    public async Task<WebsiteBlockOperationResult> ApplyBlocklistAsync(
+        IEnumerable<string> domains,
+        CancellationToken ct = default)
+    {
         if (!IsAdministrator())
         {
             return new WebsiteBlockOperationResult(
@@ -152,12 +159,17 @@ public sealed class HostsWebsiteBlockerService : IWebsiteBlockerDriver
 
             await EnsureBackupAsync(existing, ct).ConfigureAwait(false);
             var updated = HostsBlockFormatter.UpsertManagedSection(existing, domainList);
-            var dir = Path.GetDirectoryName(_hostsFilePath);
-            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-            await File.WriteAllTextAsync(_hostsFilePath, updated, ct).ConfigureAwait(false);
+            if (!string.Equals(existing, updated, StringComparison.Ordinal))
+            {
+                var dir = Path.GetDirectoryName(_hostsFilePath);
+                if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+                await File.WriteAllTextAsync(_hostsFilePath, updated, ct).ConfigureAwait(false);
+            }
 
             bool dnsFlushed = await TryFlushDnsCacheAsync(ct).ConfigureAwait(false);
-            var dnsNote = dnsFlushed ? " (DNS cache flushed)" : " (DNS flush skipped)";
+            var dnsNote = dnsFlushed
+                ? " (DNS cache flushed)"
+                : " — warning: DNS cache flush failed or was skipped; run 'ipconfig /flushdns' if needed";
             return new WebsiteBlockOperationResult(
                 Succeeded: true,
                 RequiresElevation: false,
@@ -175,16 +187,11 @@ public sealed class HostsWebsiteBlockerService : IWebsiteBlockerDriver
     }
 
     public async Task<WebsiteBlockOperationResult> RestoreNetworkSettingsAsync(
-        bool hasExplicitUserConsent,
         CancellationToken ct = default)
     {
-        if (!hasExplicitUserConsent)
+        if (!File.Exists(_hostsFilePath) || !HasManagedEntries())
         {
-            return new WebsiteBlockOperationResult(
-                Succeeded: false,
-                RequiresElevation: false,
-                RequiresUserConsent: true,
-                Message: "Explicit user consent is required before touching the Windows hosts file.");
+            return new WebsiteBlockOperationResult(true, false, false, "Hosts file has no Regain-managed entries to remove.");
         }
 
         if (!IsAdministrator())
@@ -193,22 +200,22 @@ public sealed class HostsWebsiteBlockerService : IWebsiteBlockerDriver
                 Succeeded: false,
                 RequiresElevation: true,
                 RequiresUserConsent: false,
-                Message: "Administrator privileges are required to restore %SystemRoot%\\System32\\drivers\\etc\\hosts.");
+                Message: "Administrator privileges are required to remove Regain-managed entries from %SystemRoot%\\System32\\drivers\\etc\\hosts.");
         }
 
         try
         {
-            if (!File.Exists(_hostsFilePath))
-            {
-                return new WebsiteBlockOperationResult(true, false, false, "Hosts file does not exist; nothing to restore.");
-            }
-
             var existing = await File.ReadAllTextAsync(_hostsFilePath, ct).ConfigureAwait(false);
             var restored = HostsBlockFormatter.StripManagedSection(existing);
-            await File.WriteAllTextAsync(_hostsFilePath, restored, ct).ConfigureAwait(false);
+            if (!string.Equals(existing, restored, StringComparison.Ordinal))
+            {
+                await File.WriteAllTextAsync(_hostsFilePath, restored, ct).ConfigureAwait(false);
+            }
 
             bool dnsFlushed = await TryFlushDnsCacheAsync(ct).ConfigureAwait(false);
-            var dnsNote = dnsFlushed ? " (DNS cache flushed)" : " (DNS flush skipped)";
+            var dnsNote = dnsFlushed
+                ? " (DNS cache flushed)"
+                : " — warning: DNS cache flush failed or was skipped; run 'ipconfig /flushdns' if needed";
             return new WebsiteBlockOperationResult(
                 Succeeded: true,
                 RequiresElevation: false,

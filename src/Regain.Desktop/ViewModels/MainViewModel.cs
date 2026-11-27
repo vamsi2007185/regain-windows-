@@ -1066,6 +1066,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private async Task ApplyWebsiteBlocklistAsync()
     {
+        if (!WebsiteBlockingConsentGranted)
+        {
+            StatusBanner = "Explicit user consent is required before applying website blocks.";
+            return;
+        }
+
         var decision = EvaluateCurrentPolicy();
         var domains = decision.BlockedWebsites.Select(w => w.Domain).ToList();
         if (domains.Count == 0)
@@ -1073,13 +1079,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             domains = BlockedWebsites.Where(w => w.IsEnabled).Select(w => w.Domain).ToList();
         }
 
-        var result = await _websiteDriver.ApplyBlocklistAsync(domains, WebsiteBlockingConsentGranted);
+        var result = await _websiteDriver.ApplyBlocklistAsync(domains);
+        RefreshBlockingPolicyPreview();
         StatusBanner = result.Message;
     }
 
     private async Task RestoreWebsiteNetworkAsync()
     {
-        var result = await _websiteDriver.RestoreNetworkSettingsAsync(WebsiteBlockingConsentGranted);
+        var result = await _websiteDriver.RestoreNetworkSettingsAsync();
+        RefreshBlockingPolicyPreview();
         StatusBanner = result.Message;
     }
 
@@ -1541,7 +1549,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         try
         {
             var outcome = await _websiteCoordinator.ReconcileAsync(decision, WebsiteBlockingConsentGranted);
-            if (outcome.Changed && !string.IsNullOrWhiteSpace(outcome.StatusMessage))
+            if ((outcome.Changed || outcome.HasWarning) && !string.IsNullOrWhiteSpace(outcome.StatusMessage))
             {
                 StatusBanner = outcome.StatusMessage;
             }
@@ -1550,20 +1558,35 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             StatusBanner = $"Website blocker error: {ex.Message}";
         }
+        finally
+        {
+            RefreshBlockingPolicyPreview();
+        }
     }
 
     private void RefreshBlockingPolicyPreview()
     {
         var decision = EvaluateCurrentPolicy();
+        bool hasManagedInHosts = _websiteDriver.HasManagedEntries();
 
         var previewDomains = decision.BlockedWebsites.Count > 0
             ? decision.BlockedWebsites.Select(w => w.Domain)
             : BlockedWebsites.Where(w => w.IsEnabled).Select(w => w.Domain);
 
         HostsPreviewText = _websiteDriver.PreviewManagedSection(previewDomains);
-        ActiveBlockingSummary = decision.IsFocusSessionBlockingActive || decision.IsScheduledBlockingActive
-            ? $"Shield ACTIVE ({decision.BlockedApps.Count} app(s), {decision.BlockedWebsites.Count} site(s) enforced)"
-            : $"Standby ({BlockedApps.Count(a => a.IsEnabled)} app rule(s), {BlockedWebsites.Count(w => w.IsEnabled)} site rule(s) armed)";
+
+        if (hasManagedInHosts && (!WebsiteBlockingConsentGranted || (!decision.IsFocusSessionBlockingActive && !decision.IsScheduledBlockingActive)))
+        {
+            ActiveBlockingSummary = "⚠ Stale Regain-managed entries detected in hosts file — click 'Restore Clean Network Hosts' (Admin required).";
+        }
+        else if (decision.IsFocusSessionBlockingActive || decision.IsScheduledBlockingActive)
+        {
+            ActiveBlockingSummary = $"Shield ACTIVE ({decision.BlockedApps.Count} app(s), {decision.BlockedWebsites.Count} site(s) enforced)";
+        }
+        else
+        {
+            ActiveBlockingSummary = $"Standby ({BlockedApps.Count(a => a.IsEnabled)} app rule(s), {BlockedWebsites.Count(w => w.IsEnabled)} site rule(s) armed)";
+        }
     }
 
     private void RefreshDisplayState()
