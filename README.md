@@ -2,27 +2,28 @@
 
 A native Windows desktop productivity, focus timer, and digital wellbeing application built with **C#**, **.NET 10**, **WPF (MVVM)**, and **SQLite**, inspired by the Android app **Regain** (EpowerX Labs).
 
-## Current Status — Milestone 1 Complete
+## Current Features
 
-### Implemented in Milestone 1
-- **Dark Starry-Night Dashboard:** Custom starfield background, glowing circular progress ring, bottom navigation (`Focus`, `Schedules`, `History & Stats`, `Settings`), and reactive **Rega** mascot companion.
+### Focus & Dashboard (Verified & Active)
+- **Polished Starry-Night Dashboard:** Multi-layered twinkling `StarfieldCanvas` with subtle constellations, prominent `Viewbox`-scaled `CircularProgressRing` with orbital dial ticks, smooth tab transitions, active bottom navigation highlights, and mood-reactive **Rega** mascot companion.
 - **Wall-Clock Resilient Focus Timer Engine (`Regain.Core`):**
-  - Supports **Countdown**, **Pomodoro** (automatic focus -> break transition), and **Stopwatch** modes.
-  - Uses UTC wall-clock deadline math (`ITimeProvider`) so elapsed and remaining time stay accurate even when minimized, hidden to the system tray, or restored after closing.
-  - **Pause & Resume** preserving exact remaining duration.
-  - **Take a Break & End Break Early** with automatic return to remaining focus time when the break ends.
-  - **Strict Lock Mode** blocking `Reset` and `Finish & Save` early exit until completion.
-- **Activity / Subject Tagging:** Seeded default subjects (`Deep Focus`, `Coding & Build`, `Mathematics`, `Physics`, `Reading & Notes`, `Exam Prep`) plus custom activity creation persisted in SQLite.
-- **Study Schedules:** Create, toggle, delete, and apply scheduled study blocks with optional automatic Strict Lock.
-- **Local SQLite Persistence (`Regain.Data`):** Stores activities, session history, daily streaks, schedules, persistent settings, and active-timer recovery snapshots at `%LocalAppData%\RegainWindows\regain.db`.
-- **Windows System Tray & Completion Alerts:** Optional minimize-to-tray behavior and balloon + sound notifications when focus or break phases complete.
+  - Supports **Countdown**, **Pomodoro** (atomic focus -> break -> completion catch-up), and **Stopwatch** modes.
+  - Uses UTC wall-clock deadline math (`ITimeProvider`) so elapsed and remaining time stay accurate even when minimized or hidden to the system tray.
+  - **Pause & Resume**, **Take a Break**, **End Break & Resume**, and **Strict Lock** (enforceable at start or mid-session, locking `Reset` and `Finish & Save` until completion).
+  - Synchronous active-timer snapshot flush on window closing/exit for reliable restart recovery.
+- **Activities, Schedules, History & Persistent Settings (`Regain.Data`):**
+  - SQLite storage at `%LocalAppData%\RegainWindows\regain.db` with seeded activities, study schedules, session logs, streak calculation, and persistent user preferences.
+- **Windows Tray & Completion Alerts:** Optional minimize-to-tray behavior and balloon + audio notifications on completion.
 
-## Solution Structure
-
-- `src/Regain.Core` — Domain models, `FocusTimerEngine`, `MascotGuidanceService`, repository/notification interfaces.
-- `src/Regain.Data` — `SqliteDatabase` schema/seeding and `Microsoft.Data.Sqlite` repositories.
-- `src/Regain.Desktop` — `.NET 10` WPF MVVM desktop app (`Views`, `ViewModels`, `Controls`, `Converters`, `Services`).
-- `tests/Regain.Tests` — xUnit tests for `FocusTimerEngine` and `Regain.Data` SQLite repositories.
+### Application & Website Blocking Preparation (Milestone 2 Foundation)
+- **Application Blocking Module:**
+  - Live non-destructive foreground window detection (`Win32ForegroundAppDetector` via `GetForegroundWindow` / `GetWindowThreadProcessId`).
+  - `SystemProcessSafetyGuard` blocks adding or targeting system-critical Windows processes (`csrss`, `svchost`, `lsass`, `explorer`, `regain`, etc.).
+  - SQLite-persisted distracting app list (`BlockedApps`), focus-session & schedule policy evaluator (`BlockingPolicyEvaluator`), and previewable `BlockingOverlayWindow` with an **Emergency Exit (Allow Once)** button.
+  - *Note:* Automatic background killing/suspending of running processes is intentionally not enabled yet until full enforcement UI/UX is finalized.
+- **Website Blocking Module:**
+  - SQLite-persisted custom domain blacklist (`BlockedWebsites`) with categories (`SocialMedia`, `ShortFormVideo`, `Entertainment`, `Gaming`, `News`, `AdultContent`, `Custom`).
+  - Dry-run hosts-block preview (`HostsBlockFormatter`) and `HostsWebsiteBlockerService` enforcing **explicit user consent**, **Administrator UAC check**, backup creation (`%LocalAppData%\RegainWindows\backups\hosts.pre-regain.bak`), and clean restoration removing only Regain-managed entries.
 
 ## Prerequisites & Running
 
