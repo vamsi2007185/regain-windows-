@@ -14,18 +14,33 @@ internal sealed class InMemoryHostsWebsiteBlockerDriver : IWebsiteBlockerDriver
 {
     public string HostsContent { get; set; } = "127.0.0.1 localhost\r\n10.0.0.2 internal.corp\r\n# trailing comment\r\n192.168.1.50 nas.local\r\n";
     public bool Admin { get; set; } = true;
+    public bool SimulateReadFailure { get; set; }
     public bool SimulateWriteFailure { get; set; }
     public int ApplyCalls { get; private set; }
     public int RestoreCalls { get; private set; }
 
     public bool IsAdministrator() => Admin;
 
-    public bool HasManagedEntries() =>
-        HostsContent.Contains(HostsBlockFormatter.BeginMarker, StringComparison.Ordinal);
+    public HostsInspectionResult InspectHosts()
+    {
+        if (SimulateReadFailure)
+        {
+            return new HostsInspectionResult(HostsInspectionState.ReadFailed, [], "Simulated hosts read lock");
+        }
+
+        if (!HostsContent.Contains(HostsBlockFormatter.BeginMarker, StringComparison.Ordinal))
+        {
+            return new HostsInspectionResult(HostsInspectionState.Clean, []);
+        }
+
+        return new HostsInspectionResult(HostsInspectionState.HasManagedEntries, GetManagedDomains());
+    }
+
+    public bool HasManagedEntries() => InspectHosts().HasManagedEntries;
 
     public IReadOnlyList<string> GetManagedDomains()
     {
-        if (!HasManagedEntries()) return [];
+        if (!HostsContent.Contains(HostsBlockFormatter.BeginMarker, StringComparison.Ordinal)) return [];
         var lines = HostsContent.Replace("\r\n", "\n").Split('\n');
         bool inside = false;
         var domains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -58,6 +73,8 @@ internal sealed class InMemoryHostsWebsiteBlockerDriver : IWebsiteBlockerDriver
     public Task<WebsiteBlockOperationResult> RestoreNetworkSettingsAsync(CancellationToken ct = default)
     {
         RestoreCalls++;
+        if (SimulateReadFailure)
+            return Task.FromResult(new WebsiteBlockOperationResult(false, false, false, "Simulated hosts read lock"));
         if (!HasManagedEntries())
             return Task.FromResult(new WebsiteBlockOperationResult(true, false, false, "No managed entries"));
         if (!Admin)
@@ -232,6 +249,19 @@ public sealed class EnforcementCoordinatorTests
         Assert.False(cleaned.HasWarning);
         Assert.False(cleaned.IsBlockedActive);
         Assert.False(driver.HasManagedEntries());
+    }
+
+    [Fact]
+    public async Task Coordinator_WhenHostsReadFails_NeverClaimsCleanAndReportsError()
+    {
+        var driver = new InMemoryHostsWebsiteBlockerDriver { Admin = true, SimulateReadFailure = true };
+        var coordinator = new WebsiteBlockingCoordinator(driver);
+        var idlePolicy = BlockingPolicyEvaluator.Evaluate(TimerPhase.Idle, [], [], [], DateTime.Now);
+
+        var outcome = await coordinator.ReconcileAsync(idlePolicy, hasExplicitUserConsent: false);
+        Assert.True(outcome.HasWarning);
+        Assert.True(outcome.IsBlockedActive);
+        Assert.Contains("Simulated hosts read lock", outcome.StatusMessage);
     }
 
     [Fact]

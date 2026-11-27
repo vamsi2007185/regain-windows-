@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.2] - 2026-11-27 — Hardened Hosts Inspection, Staged Writes & Post-Restore Verification
+### Fixed
+- **False Cleanup Success Fix:** Replaced ambiguous `bool HasManagedEntries()` inspection with `HostsInspectionResult` (`Missing`, `Clean`, `HasManagedEntries`, `ReadFailed`) across `IWebsiteBlockerDriver`, `HostsWebsiteBlockerService`, `WebsiteBlockingCoordinator`, and `MainViewModel` so locked or unreadable hosts files never masquerade as clean.
+- **Staged Atomic File Replacement:** Updated `ApplyBlocklistAsync` and `RestoreNetworkSettingsAsync` to write and flush UTF-8 content to a unique temporary file in the same directory, save a pre-write recovery copy (`hosts.pre-write-recovery.bak`), atomically replace the target via `File.Replace`, recover missing hosts from recovery copy if interrupted, and always clean up `.tmp` files in `finally`.
+- **Post-Restoration Verification:** After restoring `hosts`, `RestoreNetworkSettingsAsync` re-reads the file to confirm Regain markers are absent and all pre-existing unrelated hosts entries remain intact, failing loudly if verification fails.
+
+### Added
+- Added `FaultInjectingHostsFileOperations` and automated tests covering hosts read locks, temp-write failures, atomic replace failures, interrupted write recovery, post-restore verification failures (lingering markers, dropped unrelated lines, post-write read failure), and temp-file cleanup.
+
 ## [0.4.1] - 2026-11-27 — Consent Revocation Cleanup & Hosts Recovery Fixes
 ### Fixed
 - **Critical Consent Revocation Fix:** `WebsiteBlockingCoordinator` and `HostsWebsiteBlockerService.RestoreNetworkSettingsAsync` now allow removing existing `# BEGIN/END REGAIN MANAGED BLOCKS` entries unconditionally when website-blocking consent is revoked, while still blocking any future `ApplyBlocklistAsync` calls without explicit consent.
