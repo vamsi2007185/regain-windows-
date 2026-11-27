@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Regain.Core/Regain.Core.csproj" />
+    <Project Path="src/Regain.Data/Regain.Data.csproj" />
+    <Project Path="src/Regain.Desktop/Regain.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Regain.Tests/Regain.Tests.csproj" />
+  </Folder>
+</Solution>
