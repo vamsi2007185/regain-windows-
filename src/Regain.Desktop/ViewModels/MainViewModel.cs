@@ -1,0 +1,1007 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Timers;
+using System.Windows;
+using Regain.Core.Interfaces;
+using Regain.Core.Models;
+using Regain.Core.Services;
+using Regain.Core.Timer;
+using Regain.Data;
+using Regain.Desktop.Services;
+using MediaColor = System.Windows.Media.Color;
+using SolidColorBrush = System.Windows.Media.SolidColorBrush;
+using WpfBrush = System.Windows.Media.Brush;
+
+namespace Regain.Desktop.ViewModels;
+
+public enum NavigationTab
+{
+    Focus = 0,
+    Schedules = 1,
+    History = 2,
+    Settings = 3
+}
+
+public sealed class MainViewModel : ObservableObject, IDisposable
+{
+    private readonly SqliteDatabase _database;
+    private readonly IActivityRepository _activityRepo;
+    private readonly ISessionRepository _sessionRepo;
+    private readonly IScheduleRepository _scheduleRepo;
+    private readonly ISettingsRepository _settingsRepo;
+    private readonly ISnapshotRepository _snapshotRepo;
+    private readonly WindowsTrayNotificationService _notificationService;
+    private readonly FocusTimerEngine _engine;
+    private readonly System.Timers.Timer _backgroundTimer;
+    private readonly SynchronizationContext? _uiContext;
+
+    private DateTime _lastSnapshotPersistUtc = DateTime.MinValue;
+    private bool _disposed;
+
+    private NavigationTab _activeTab = NavigationTab.Focus;
+    private FocusActivity? _selectedActivity;
+    private TimerMode _selectedMode = TimerMode.Countdown;
+    private int _focusDurationMinutes = 25;
+    private int _breakDurationMinutes = 5;
+    private bool _isStrictLockChecked;
+    private string _formattedTime = "25:00";
+    private double _progressFraction;
+    private string _phaseLabel = "READY TO FOCUS";
+    private string _statusBanner = string.Empty;
+    private string _mascotTitle = "Rega • Ready for Orbit";
+    private string _mascotMessage = "Choose your activity, set a duration, and start your first focus block.";
+    private MascotMood _mascotMood = MascotMood.Calm;
+    private int _todayFocusedSeconds;
+    private int _currentStreakDays;
+    private int _dailyGoalMinutes = 120;
+    private string _activeRoomName = "Midnight Scholars Hall";
+    private string _activeScheduleSummary = "No active schedule right now";
+    private bool _isScheduleActiveNow;
+    private string _newActivityName = string.Empty;
+
+    // Schedule editor fields
+    private string _newScheduleTitle = string.Empty;
+    private string _newScheduleStartText = "09:00";
+    private string _newScheduleEndText = "11:00";
+    private bool _newScheduleAutoStrictLock;
+    private FocusActivity? _newScheduleActivity;
+
+    // Settings fields
+    private int _settingsDefaultFocusMinutes = 25;
+    private int _settingsDefaultBreakMinutes = 5;
+    private TimerMode _settingsDefaultMode = TimerMode.Countdown;
+    private bool _settingsStrictLockByDefault;
+    private bool _settingsPlaySound = true;
+    private bool _settingsMinimizeToTray;
+    private int _settingsDailyGoalMinutes = 120;
+
+    public MainViewModel(
+        SqliteDatabase database,
+        IActivityRepository activityRepo,
+        ISessionRepository sessionRepo,
+        IScheduleRepository scheduleRepo,
+        ISettingsRepository settingsRepo,
+        ISnapshotRepository snapshotRepo,
+        WindowsTrayNotificationService notificationService)
+    {
+        _database = database;
+        _activityRepo = activityRepo;
+        _sessionRepo = sessionRepo;
+        _scheduleRepo = scheduleRepo;
+        _settingsRepo = settingsRepo;
+        _snapshotRepo = snapshotRepo;
+        _notificationService = notificationService;
+        _uiContext = SynchronizationContext.Current;
+
+        _engine = new FocusTimerEngine();
+        _engine.SessionCompleted += OnEngineSessionCompleted;
+        _engine.BreakCompleted += OnEngineBreakCompleted;
+        _engine.FocusPhaseCompletedForBreak += OnEngineFocusPhaseCompletedForBreak;
+
+        NavigateCommand = new RelayCommand<string>(tab =>
+        {
+            if (Enum.TryParse<NavigationTab>(tab, true, out var parsed))
+            {
+                ActiveTab = parsed;
+            }
+        });
+
+        SelectPresetMinutesCommand = new RelayCommand<string>(val =>
+        {
+            if (int.TryParse(val, out var mins) && CanEditSetup)
+            {
+                FocusDurationMinutes = Math.Clamp(mins, 1, 240);
+            }
+        });
+
+        StartFocusCommand = new RelayCommand(StartFocus, () => CanStart);
+        PauseCommand = new RelayCommand(PauseTimer, () => CanPause);
+        ResumeCommand = new RelayCommand(ResumeTimer, () => CanResume);
+        TakeBreakCommand = new RelayCommand(TakeBreak, () => CanTakeBreak);
+        EndBreakCommand = new RelayCommand(EndBreak, () => CanEndBreak);
+        EndSessionEarlyCommand = new RelayCommand(EndSessionEarly, () => CanStopEarly);
+        ResetCommand = new RelayCommand(ResetTimer, () => CanReset);
+        LockNowCommand = new RelayCommand(LockActiveSession, () => IsSessionActive && !IsStrictLocked && SelectedMode != TimerMode.Stopwatch);
+        AddActivityCommand = new AsyncRelayCommand(AddCustomActivityAsync, () => !string.IsNullOrWhiteSpace(NewActivityName), HandleAsyncError);
+        AddScheduleCommand = new AsyncRelayCommand(AddScheduleAsync, () => !string.IsNullOrWhiteSpace(NewScheduleTitle), HandleAsyncError);
+        ToggleScheduleCommand = new AsyncRelayCommand<StudySchedule>(ToggleScheduleAsync, HandleAsyncError);
+        DeleteScheduleCommand = new AsyncRelayCommand<StudySchedule>(DeleteScheduleAsync, HandleAsyncError);
+        ApplyScheduleCommand = new RelayCommand<StudySchedule>(ApplySchedule, _ => CanEditSetup);
+        SaveSettingsCommand = new AsyncRelayCommand(SaveSettingsAsync, null, HandleAsyncError);
+
+        _backgroundTimer = new System.Timers.Timer(250) { AutoReset = true };
+        _backgroundTimer.Elapsed += OnBackgroundTick;
+    }
+
+    public ObservableCollection<FocusActivity> Activities { get; } = [];
+    public ObservableCollection<StudySchedule> Schedules { get; } = [];
+    public ObservableCollection<FocusSessionRecord> RecentSessions { get; } = [];
+    public IReadOnlyList<string> CommunityRooms { get; } =
+    [
+        "Midnight Scholars Hall",
+        "JEE / Exam Sprint Room",
+        "Deep Code Orbit",
+        "Solo Quiet Library"
+    ];
+
+    public IReadOnlyList<TimerMode> TimerModes { get; } = [TimerMode.Countdown, TimerMode.Pomodoro, TimerMode.Stopwatch];
+
+    public RelayCommand<string> NavigateCommand { get; }
+    public RelayCommand<string> SelectPresetMinutesCommand { get; }
+    public RelayCommand StartFocusCommand { get; }
+    public RelayCommand PauseCommand { get; }
+    public RelayCommand ResumeCommand { get; }
+    public RelayCommand TakeBreakCommand { get; }
+    public RelayCommand EndBreakCommand { get; }
+    public RelayCommand EndSessionEarlyCommand { get; }
+    public RelayCommand ResetCommand { get; }
+    public RelayCommand LockNowCommand { get; }
+    public AsyncRelayCommand AddActivityCommand { get; }
+    public AsyncRelayCommand AddScheduleCommand { get; }
+    public AsyncRelayCommand<StudySchedule> ToggleScheduleCommand { get; }
+    public AsyncRelayCommand<StudySchedule> DeleteScheduleCommand { get; }
+    public RelayCommand<StudySchedule> ApplyScheduleCommand { get; }
+    public AsyncRelayCommand SaveSettingsCommand { get; }
+
+    public NavigationTab ActiveTab
+    {
+        get => _activeTab;
+        set => SetProperty(ref _activeTab, value);
+    }
+
+    public FocusActivity? SelectedActivity
+    {
+        get => _selectedActivity;
+        set => SetProperty(ref _selectedActivity, value);
+    }
+
+    public TimerMode SelectedMode
+    {
+        get => _selectedMode;
+        set
+        {
+            if (CanEditSetup && SetProperty(ref _selectedMode, value))
+            {
+                OnPropertyChanged(nameof(IsDurationEditable));
+                RefreshDisplayState();
+            }
+        }
+    }
+
+    public int FocusDurationMinutes
+    {
+        get => _focusDurationMinutes;
+        set
+        {
+            var clamped = Math.Clamp(value, 1, 240);
+            if (SetProperty(ref _focusDurationMinutes, clamped))
+            {
+                RefreshDisplayState();
+            }
+        }
+    }
+
+    public int BreakDurationMinutes
+    {
+        get => _breakDurationMinutes;
+        set => SetProperty(ref _breakDurationMinutes, Math.Clamp(value, 1, 60));
+    }
+
+    public bool IsStrictLockChecked
+    {
+        get => _isStrictLockChecked;
+        set
+        {
+            if (IsSessionActive && _engine.IsStrictLocked && !value)
+            {
+                StatusBanner = "Strict Lock cannot be disabled until the active session completes.";
+                OnPropertyChanged();
+                return;
+            }
+            SetProperty(ref _isStrictLockChecked, value);
+        }
+    }
+
+    public string FormattedTime
+    {
+        get => _formattedTime;
+        private set => SetProperty(ref _formattedTime, value);
+    }
+
+    public double ProgressFraction
+    {
+        get => _progressFraction;
+        private set => SetProperty(ref _progressFraction, value);
+    }
+
+    public string PhaseLabel
+    {
+        get => _phaseLabel;
+        private set => SetProperty(ref _phaseLabel, value);
+    }
+
+    public string StatusBanner
+    {
+        get => _statusBanner;
+        private set
+        {
+            if (SetProperty(ref _statusBanner, value))
+            {
+                OnPropertyChanged(nameof(HasStatusBanner));
+            }
+        }
+    }
+
+    public bool HasStatusBanner => !string.IsNullOrWhiteSpace(StatusBanner);
+
+    public string MascotTitle
+    {
+        get => _mascotTitle;
+        private set => SetProperty(ref _mascotTitle, value);
+    }
+
+    public string MascotMessage
+    {
+        get => _mascotMessage;
+        private set => SetProperty(ref _mascotMessage, value);
+    }
+
+    public MascotMood MascotMood
+    {
+        get => _mascotMood;
+        private set => SetProperty(ref _mascotMood, value);
+    }
+
+    public string ActiveRoomName
+    {
+        get => _activeRoomName;
+        set
+        {
+            if (SetProperty(ref _activeRoomName, value))
+            {
+                _ = PersistRoomSelectionAsync(value);
+            }
+        }
+    }
+
+    public string ActiveScheduleSummary
+    {
+        get => _activeScheduleSummary;
+        private set => SetProperty(ref _activeScheduleSummary, value);
+    }
+
+    public bool IsScheduleActiveNow
+    {
+        get => _isScheduleActiveNow;
+        private set => SetProperty(ref _isScheduleActiveNow, value);
+    }
+
+    public string NewActivityName
+    {
+        get => _newActivityName;
+        set
+        {
+            if (SetProperty(ref _newActivityName, value))
+            {
+                AddActivityCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string NewScheduleTitle
+    {
+        get => _newScheduleTitle;
+        set
+        {
+            if (SetProperty(ref _newScheduleTitle, value))
+            {
+                AddScheduleCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public string NewScheduleStartText
+    {
+        get => _newScheduleStartText;
+        set => SetProperty(ref _newScheduleStartText, value);
+    }
+
+    public string NewScheduleEndText
+    {
+        get => _newScheduleEndText;
+        set => SetProperty(ref _newScheduleEndText, value);
+    }
+
+    public bool NewScheduleAutoStrictLock
+    {
+        get => _newScheduleAutoStrictLock;
+        set => SetProperty(ref _newScheduleAutoStrictLock, value);
+    }
+
+    public FocusActivity? NewScheduleActivity
+    {
+        get => _newScheduleActivity;
+        set => SetProperty(ref _newScheduleActivity, value);
+    }
+
+    public int SettingsDefaultFocusMinutes
+    {
+        get => _settingsDefaultFocusMinutes;
+        set => SetProperty(ref _settingsDefaultFocusMinutes, Math.Clamp(value, 1, 240));
+    }
+
+    public int SettingsDefaultBreakMinutes
+    {
+        get => _settingsDefaultBreakMinutes;
+        set => SetProperty(ref _settingsDefaultBreakMinutes, Math.Clamp(value, 1, 60));
+    }
+
+    public TimerMode SettingsDefaultMode
+    {
+        get => _settingsDefaultMode;
+        set => SetProperty(ref _settingsDefaultMode, value);
+    }
+
+    public bool SettingsStrictLockByDefault
+    {
+        get => _settingsStrictLockByDefault;
+        set => SetProperty(ref _settingsStrictLockByDefault, value);
+    }
+
+    public bool SettingsPlaySound
+    {
+        get => _settingsPlaySound;
+        set => SetProperty(ref _settingsPlaySound, value);
+    }
+
+    public bool SettingsMinimizeToTray
+    {
+        get => _settingsMinimizeToTray;
+        set => SetProperty(ref _settingsMinimizeToTray, value);
+    }
+
+    public int SettingsDailyGoalMinutes
+    {
+        get => _settingsDailyGoalMinutes;
+        set => SetProperty(ref _settingsDailyGoalMinutes, Math.Clamp(value, 10, 720));
+    }
+
+    public bool ShouldMinimizeToTray => SettingsMinimizeToTray;
+
+    public int TodayFocusedSeconds
+    {
+        get => _todayFocusedSeconds;
+        private set
+        {
+            if (SetProperty(ref _todayFocusedSeconds, value))
+            {
+                OnPropertyChanged(nameof(TodayFocusedDisplay));
+                OnPropertyChanged(nameof(DailyGoalProgressFraction));
+                OnPropertyChanged(nameof(DailyGoalSummary));
+            }
+        }
+    }
+
+    public int CurrentStreakDays
+    {
+        get => _currentStreakDays;
+        private set
+        {
+            if (SetProperty(ref _currentStreakDays, value))
+            {
+                OnPropertyChanged(nameof(StreakDisplay));
+            }
+        }
+    }
+
+    public string TodayFocusedDisplay
+    {
+        get
+        {
+            var ts = TimeSpan.FromSeconds(TodayFocusedSeconds);
+            return ts.TotalHours >= 1
+                ? $"{(int)ts.TotalHours}h {ts.Minutes:D2}m"
+                : $"{ts.Minutes}m";
+        }
+    }
+
+    public double DailyGoalProgressFraction => _dailyGoalMinutes <= 0
+        ? 0
+        : Math.Clamp((TodayFocusedSeconds / 60.0) / _dailyGoalMinutes, 0.0, 1.0);
+
+    public string DailyGoalSummary => $"{TodayFocusedSeconds / 60} / {_dailyGoalMinutes} min daily goal";
+    public string StreakDisplay => CurrentStreakDays == 1 ? "1 day streak" : $"{CurrentStreakDays} day streak";
+
+    public bool IsSessionActive => _engine.IsSessionActive;
+    public bool IsStrictLocked => _engine.IsStrictLocked;
+    public bool CanEditSetup => !_engine.IsSessionActive;
+    public bool IsDurationEditable => CanEditSetup && SelectedMode != TimerMode.Stopwatch;
+    public bool CanStart => _engine.Phase is TimerPhase.Idle or TimerPhase.Completed;
+    public bool CanPause => _engine.Phase is TimerPhase.Focusing or TimerPhase.OnBreak;
+    public bool CanResume => _engine.Phase is TimerPhase.PausedFocus or TimerPhase.PausedBreak;
+    public bool CanTakeBreak => _engine.Phase is TimerPhase.Focusing or TimerPhase.PausedFocus;
+    public bool CanEndBreak => _engine.Phase is TimerPhase.OnBreak or TimerPhase.PausedBreak;
+    public bool CanStopEarly => _engine.IsSessionActive && !_engine.IsStrictLocked;
+    public bool CanReset => (!_engine.IsSessionActive || !_engine.IsStrictLocked) && _engine.Phase != TimerPhase.Idle;
+
+    public WpfBrush RingAccentBrush
+    {
+        get
+        {
+            var hex = _engine.Phase switch
+            {
+                TimerPhase.OnBreak or TimerPhase.PausedBreak => "#10B981",
+                TimerPhase.Focusing when _engine.IsStrictLocked => "#F59E0B",
+                TimerPhase.PausedFocus => "#94A3B8",
+                TimerPhase.Completed => "#38BDF8",
+                _ => "#7C6BFF"
+            };
+            return new SolidColorBrush((MediaColor)System.Windows.Media.ColorConverter.ConvertFromString(hex));
+        }
+    }
+
+    public async Task InitializeAsync()
+    {
+        await _database.InitializeAsync();
+        await ReloadDataAsync();
+
+        var settings = await _settingsRepo.GetAsync();
+        ApplySettingsToProperties(settings);
+
+        var snapshot = await _snapshotRepo.GetAsync();
+        if (snapshot is not null)
+        {
+            var activity = Activities.FirstOrDefault(a => a.Id == snapshot.ActivityId)
+                ?? Activities.FirstOrDefault(a => a.Name == snapshot.ActivityName)
+                ?? new FocusActivity { Id = snapshot.ActivityId ?? 0, Name = snapshot.ActivityName };
+
+            SelectedActivity = activity;
+            _selectedMode = snapshot.Mode;
+            OnPropertyChanged(nameof(SelectedMode));
+            _focusDurationMinutes = Math.Max(1, snapshot.PlannedFocusSeconds / 60);
+            OnPropertyChanged(nameof(FocusDurationMinutes));
+            _isStrictLockChecked = snapshot.IsStrictLocked;
+            OnPropertyChanged(nameof(IsStrictLockChecked));
+
+            _engine.RestoreSnapshot(snapshot, activity);
+            StatusBanner = "Restored your active focus session from local checkpoint.";
+        }
+
+        RefreshScheduleSummary();
+        RefreshDisplayState();
+        _backgroundTimer.Start();
+    }
+
+    private void StartFocus()
+    {
+        if (SelectedActivity is null)
+        {
+            StatusBanner = "Please select or create an activity first.";
+            return;
+        }
+
+        StatusBanner = string.Empty;
+        var focusDur = TimeSpan.FromMinutes(FocusDurationMinutes);
+        var breakDur = TimeSpan.FromMinutes(BreakDurationMinutes);
+
+        _engine.StartFocus(focusDur, SelectedMode, SelectedActivity, IsStrictLockChecked, breakDur);
+        _ = SaveSnapshotSafeAsync();
+        RefreshDisplayState();
+    }
+
+    private void PauseTimer()
+    {
+        if (_engine.Pause())
+        {
+            StatusBanner = "Session paused. Your remaining time is preserved.";
+            _ = SaveSnapshotSafeAsync();
+            RefreshDisplayState();
+        }
+    }
+
+    private void ResumeTimer()
+    {
+        if (_engine.Resume())
+        {
+            StatusBanner = string.Empty;
+            _ = SaveSnapshotSafeAsync();
+            RefreshDisplayState();
+        }
+    }
+
+    private void TakeBreak()
+    {
+        if (_engine.StartBreak(TimeSpan.FromMinutes(BreakDurationMinutes)))
+        {
+            StatusBanner = $"Break started ({BreakDurationMinutes}m). Focus resumes automatically when the break ends.";
+            _ = SaveSnapshotSafeAsync();
+            RefreshDisplayState();
+        }
+    }
+
+    private void EndBreak()
+    {
+        if (_engine.EndBreakAndResumeFocus(out _))
+        {
+            StatusBanner = "Break ended — back in focus.";
+            _ = SaveSnapshotSafeAsync();
+            RefreshDisplayState();
+        }
+    }
+
+    private void LockActiveSession()
+    {
+        if (_engine.EnableStrictLock())
+        {
+            _isStrictLockChecked = true;
+            OnPropertyChanged(nameof(IsStrictLockChecked));
+            StatusBanner = "Strict Lock enabled. Reset & early stop are locked until completion.";
+            _ = SaveSnapshotSafeAsync();
+            RefreshDisplayState();
+        }
+    }
+
+    private void EndSessionEarly()
+    {
+        if (!_engine.TryEndSessionEarly(out _))
+        {
+            StatusBanner = "Strict Lock is active — cannot end session early.";
+            return;
+        }
+        StatusBanner = "Session saved to history.";
+        RefreshDisplayState();
+    }
+
+    private void ResetTimer()
+    {
+        if (!_engine.TryReset())
+        {
+            StatusBanner = "Strict Lock is active — reset is blocked until completion.";
+            return;
+        }
+
+        StatusBanner = string.Empty;
+        _ = _snapshotRepo.ClearAsync();
+        RefreshDisplayState();
+    }
+
+    private async Task AddCustomActivityAsync()
+    {
+        var name = NewActivityName.Trim();
+        if (string.IsNullOrWhiteSpace(name)) return;
+
+        if (Activities.Any(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            StatusBanner = $"Activity '{name}' already exists.";
+            return;
+        }
+
+        var created = await _activityRepo.AddAsync(name, "#38BDF8", "✦");
+        Activities.Add(created);
+        SelectedActivity = created;
+        NewActivityName = string.Empty;
+        StatusBanner = $"Added activity '{created.Name}'.";
+    }
+
+    private async Task AddScheduleAsync()
+    {
+        if (!TimeSpan.TryParseExact(NewScheduleStartText.Trim(), @"hh\:mm", CultureInfo.InvariantCulture, out var start)
+            && !TimeSpan.TryParse(NewScheduleStartText.Trim(), CultureInfo.InvariantCulture, out start))
+        {
+            StatusBanner = "Start time must be in HH:mm format (e.g. 09:00).";
+            return;
+        }
+
+        if (!TimeSpan.TryParseExact(NewScheduleEndText.Trim(), @"hh\:mm", CultureInfo.InvariantCulture, out var end)
+            && !TimeSpan.TryParse(NewScheduleEndText.Trim(), CultureInfo.InvariantCulture, out end))
+        {
+            StatusBanner = "End time must be in HH:mm format (e.g. 11:00).";
+            return;
+        }
+
+        var activity = NewScheduleActivity ?? SelectedActivity ?? Activities.FirstOrDefault();
+        var schedule = new StudySchedule
+        {
+            Title = NewScheduleTitle.Trim(),
+            ActivityId = activity?.Id,
+            ActivityName = activity?.Name ?? "Deep Focus",
+            StartTime = start,
+            EndTime = end,
+            DaysOfWeekMask = 127,
+            IsEnabled = true,
+            AutoStrictLock = NewScheduleAutoStrictLock
+        };
+
+        await _scheduleRepo.UpsertAsync(schedule);
+        Schedules.Add(schedule);
+        NewScheduleTitle = string.Empty;
+        RefreshScheduleSummary();
+        StatusBanner = $"Schedule '{schedule.Title}' saved.";
+    }
+
+    private async Task ToggleScheduleAsync(StudySchedule? schedule)
+    {
+        if (schedule is null) return;
+        schedule.IsEnabled = !schedule.IsEnabled;
+        await _scheduleRepo.UpsertAsync(schedule);
+        RefreshScheduleSummary();
+        // Refresh collection item display
+        var idx = Schedules.IndexOf(schedule);
+        if (idx >= 0)
+        {
+            Schedules.RemoveAt(idx);
+            Schedules.Insert(idx, schedule);
+        }
+    }
+
+    private async Task DeleteScheduleAsync(StudySchedule? schedule)
+    {
+        if (schedule is null) return;
+        await _scheduleRepo.DeleteAsync(schedule.Id);
+        Schedules.Remove(schedule);
+        RefreshScheduleSummary();
+    }
+
+    private void ApplySchedule(StudySchedule? schedule)
+    {
+        if (schedule is null || !CanEditSetup) return;
+        var match = Activities.FirstOrDefault(a => a.Id == schedule.ActivityId)
+            ?? Activities.FirstOrDefault(a => string.Equals(a.Name, schedule.ActivityName, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            SelectedActivity = match;
+        }
+        IsStrictLockChecked = schedule.AutoStrictLock;
+        ActiveTab = NavigationTab.Focus;
+        StatusBanner = $"Loaded schedule '{schedule.Title}' ({schedule.ActivityName}).";
+    }
+
+    private async Task SaveSettingsAsync()
+    {
+        var updated = new UserSettings
+        {
+            DefaultFocusMinutes = SettingsDefaultFocusMinutes,
+            DefaultBreakMinutes = SettingsDefaultBreakMinutes,
+            DefaultTimerMode = SettingsDefaultMode,
+            StrictLockByDefault = SettingsStrictLockByDefault,
+            PlaySoundOnCompletion = SettingsPlaySound,
+            MinimizeToTray = SettingsMinimizeToTray,
+            DailyGoalMinutes = SettingsDailyGoalMinutes,
+            ActiveRoomName = ActiveRoomName
+        };
+
+        await _settingsRepo.SaveAsync(updated);
+        _dailyGoalMinutes = updated.DailyGoalMinutes;
+        OnPropertyChanged(nameof(DailyGoalProgressFraction));
+        OnPropertyChanged(nameof(DailyGoalSummary));
+
+        if (CanEditSetup)
+        {
+            FocusDurationMinutes = updated.DefaultFocusMinutes;
+            BreakDurationMinutes = updated.DefaultBreakMinutes;
+            SelectedMode = updated.DefaultTimerMode;
+            IsStrictLockChecked = updated.StrictLockByDefault;
+        }
+
+        StatusBanner = "Settings saved persistently to SQLite.";
+    }
+
+    private async Task PersistRoomSelectionAsync(string roomName)
+    {
+        try
+        {
+            var settings = await _settingsRepo.GetAsync();
+            settings.ActiveRoomName = roomName;
+            await _settingsRepo.SaveAsync(settings);
+        }
+        catch
+        {
+            // Non-fatal background setting sync.
+        }
+    }
+
+    private void OnBackgroundTick(object? sender, ElapsedEventArgs e)
+    {
+        _engine.Tick();
+
+        if (_engine.IsSessionActive && (DateTime.UtcNow - _lastSnapshotPersistUtc).TotalSeconds >= 5)
+        {
+            _lastSnapshotPersistUtc = DateTime.UtcNow;
+            _ = SaveSnapshotSafeAsync();
+        }
+
+        if (_uiContext is not null)
+        {
+            _uiContext.Post(_ => RefreshDisplayState(), null);
+        }
+        else
+        {
+            RefreshDisplayState();
+        }
+    }
+
+    private void OnEngineSessionCompleted(object? sender, FocusSessionRecord record)
+    {
+        void Handle()
+        {
+            _ = PersistCompletedSessionAsync(record);
+            _notificationService.NotifyFocusCompleted(
+                record.ActivityName,
+                Math.Max(1, record.FocusedSeconds / 60),
+                SettingsPlaySound);
+            StatusBanner = $"Completed {record.ActivityName} ({record.FocusedSeconds / 60}m focused). Saved to history!";
+            RefreshDisplayState();
+        }
+
+        if (_uiContext is not null) _uiContext.Post(_ => Handle(), null);
+        else Handle();
+    }
+
+    private void OnEngineBreakCompleted(object? sender, bool autoResumedFocus)
+    {
+        void Handle()
+        {
+            _notificationService.NotifyBreakCompleted(
+                SelectedActivity?.Name ?? "Focus",
+                autoResumedFocus,
+                SettingsPlaySound);
+            StatusBanner = autoResumedFocus
+                ? "Break finished — your focus timer has resumed!"
+                : "Break finished!";
+            _ = SaveSnapshotSafeAsync();
+            RefreshDisplayState();
+        }
+
+        if (_uiContext is not null) _uiContext.Post(_ => Handle(), null);
+        else Handle();
+    }
+
+    private void OnEngineFocusPhaseCompletedForBreak(object? sender, EventArgs e)
+    {
+        void Handle()
+        {
+            _notificationService.NotifyFocusCompleted(
+                SelectedActivity?.Name ?? "Pomodoro",
+                FocusDurationMinutes,
+                SettingsPlaySound);
+            StatusBanner = "Pomodoro focus complete — enjoy your break!";
+            _ = SaveSnapshotSafeAsync();
+            RefreshDisplayState();
+        }
+
+        if (_uiContext is not null) _uiContext.Post(_ => Handle(), null);
+        else Handle();
+    }
+
+    private async Task PersistCompletedSessionAsync(FocusSessionRecord record)
+    {
+        try
+        {
+            await _sessionRepo.AddAsync(record);
+            await _snapshotRepo.ClearAsync();
+            await ReloadStatsAndHistoryAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusBanner = $"Failed to save session: {ex.Message}";
+        }
+    }
+
+    private async Task SaveSnapshotSafeAsync()
+    {
+        try
+        {
+            var snap = _engine.ExportSnapshot();
+            if (snap is null) await _snapshotRepo.ClearAsync();
+            else await _snapshotRepo.SaveAsync(snap);
+        }
+        catch
+        {
+            // Ignore transient write conflict.
+        }
+    }
+
+    public async Task FlushSnapshotOnExitAsync()
+    {
+        await SaveSnapshotSafeAsync();
+    }
+
+    private async Task ReloadDataAsync()
+    {
+        var activities = await _activityRepo.GetAllAsync();
+        Activities.Clear();
+        foreach (var a in activities) Activities.Add(a);
+        SelectedActivity ??= Activities.FirstOrDefault();
+        NewScheduleActivity ??= Activities.FirstOrDefault();
+
+        var schedules = await _scheduleRepo.GetAllAsync();
+        Schedules.Clear();
+        foreach (var s in schedules) Schedules.Add(s);
+
+        await ReloadStatsAndHistoryAsync();
+    }
+
+    private async Task ReloadStatsAndHistoryAsync()
+    {
+        var recent = await _sessionRepo.GetRecentAsync(50);
+        RecentSessions.Clear();
+        foreach (var item in recent) RecentSessions.Add(item);
+
+        var today = DateTime.Now;
+        TodayFocusedSeconds = await _sessionRepo.GetTotalFocusedSecondsForLocalDateAsync(today);
+        CurrentStreakDays = await _sessionRepo.GetCurrentStreakDaysAsync(today);
+    }
+
+    private void ApplySettingsToProperties(UserSettings s)
+    {
+        _focusDurationMinutes = s.DefaultFocusMinutes;
+        _breakDurationMinutes = s.DefaultBreakMinutes;
+        _selectedMode = s.DefaultTimerMode;
+        _isStrictLockChecked = s.StrictLockByDefault;
+        _dailyGoalMinutes = s.DailyGoalMinutes;
+        _activeRoomName = s.ActiveRoomName;
+
+        SettingsDefaultFocusMinutes = s.DefaultFocusMinutes;
+        SettingsDefaultBreakMinutes = s.DefaultBreakMinutes;
+        SettingsDefaultMode = s.DefaultTimerMode;
+        SettingsStrictLockByDefault = s.StrictLockByDefault;
+        SettingsPlaySound = s.PlaySoundOnCompletion;
+        SettingsMinimizeToTray = s.MinimizeToTray;
+        SettingsDailyGoalMinutes = s.DailyGoalMinutes;
+
+        OnPropertyChanged(nameof(FocusDurationMinutes));
+        OnPropertyChanged(nameof(BreakDurationMinutes));
+        OnPropertyChanged(nameof(SelectedMode));
+        OnPropertyChanged(nameof(IsStrictLockChecked));
+        OnPropertyChanged(nameof(ActiveRoomName));
+        OnPropertyChanged(nameof(DailyGoalProgressFraction));
+        OnPropertyChanged(nameof(DailyGoalSummary));
+    }
+
+    private void RefreshScheduleSummary()
+    {
+        var now = DateTime.Now;
+        var active = Schedules.FirstOrDefault(s => s.IsActiveAt(now));
+        if (active is not null)
+        {
+            IsScheduleActiveNow = true;
+            ActiveScheduleSummary = $"Active now: {active.Title} ({active.TimeWindowDisplay})";
+            return;
+        }
+
+        IsScheduleActiveNow = false;
+        var next = Schedules
+            .Where(s => s.IsEnabled)
+            .OrderBy(s => s.StartTime >= now.TimeOfDay ? s.StartTime - now.TimeOfDay : TimeSpan.FromDays(1) - now.TimeOfDay + s.StartTime)
+            .FirstOrDefault();
+
+        ActiveScheduleSummary = next is not null
+            ? $"Next schedule: {next.Title} ({next.TimeWindowDisplay})"
+            : "No schedules enabled";
+    }
+
+    private void RefreshDisplayState()
+    {
+        var ts = _engine.Phase == TimerPhase.Idle
+            ? (SelectedMode == TimerMode.Stopwatch ? TimeSpan.Zero : TimeSpan.FromMinutes(FocusDurationMinutes))
+            : _engine.GetDisplayTime();
+
+        FormattedTime = ts.TotalHours >= 1
+            ? $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
+            : $"{(int)ts.TotalMinutes:D2}:{ts.Seconds:D2}";
+
+        ProgressFraction = _engine.Phase == TimerPhase.Idle ? 0.0 : _engine.GetProgressFraction();
+
+        PhaseLabel = _engine.Phase switch
+        {
+            TimerPhase.Focusing when _engine.IsStrictLocked => "STRICT FOCUS • LOCKED",
+            TimerPhase.Focusing => $"{SelectedMode.ToString().ToUpperInvariant()} • FOCUSING",
+            TimerPhase.PausedFocus => "FOCUS PAUSED",
+            TimerPhase.OnBreak => "RECHARGE BREAK",
+            TimerPhase.PausedBreak => "BREAK PAUSED",
+            TimerPhase.Completed => "SESSION COMPLETE",
+            _ => $"{SelectedMode.ToString().ToUpperInvariant()} • READY"
+        };
+
+        var mascot = MascotGuidanceService.GetState(
+            _engine.Phase,
+            _engine.IsStrictLocked,
+            SelectedActivity?.Name ?? "Deep Focus",
+            TodayFocusedSeconds / 60);
+        MascotTitle = mascot.Title;
+        MascotMessage = mascot.Message;
+        MascotMood = mascot.Mood;
+
+        _notificationService.UpdateTooltip(_engine.IsSessionActive
+            ? $"Regain — {FormattedTime} ({SelectedActivity?.Name})"
+            : "Regain — Focus & Screen Time");
+
+        OnPropertyChanged(nameof(IsSessionActive));
+        OnPropertyChanged(nameof(IsStrictLocked));
+        OnPropertyChanged(nameof(CanEditSetup));
+        OnPropertyChanged(nameof(IsDurationEditable));
+        OnPropertyChanged(nameof(CanStart));
+        OnPropertyChanged(nameof(CanPause));
+        OnPropertyChanged(nameof(CanResume));
+        OnPropertyChanged(nameof(CanTakeBreak));
+        OnPropertyChanged(nameof(CanEndBreak));
+        OnPropertyChanged(nameof(CanStopEarly));
+        OnPropertyChanged(nameof(CanReset));
+        OnPropertyChanged(nameof(RingAccentBrush));
+
+        StartFocusCommand.RaiseCanExecuteChanged();
+        PauseCommand.RaiseCanExecuteChanged();
+        ResumeCommand.RaiseCanExecuteChanged();
+        TakeBreakCommand.RaiseCanExecuteChanged();
+        EndBreakCommand.RaiseCanExecuteChanged();
+        EndSessionEarlyCommand.RaiseCanExecuteChanged();
+        ResetCommand.RaiseCanExecuteChanged();
+        LockNowCommand.RaiseCanExecuteChanged();
+        ApplyScheduleCommand.RaiseCanExecuteChanged();
+    }
+
+    private void HandleAsyncError(Exception ex)
+    {
+        StatusBanner = $"Error: {ex.Message}";
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _backgroundTimer.Stop();
+        _backgroundTimer.Dispose();
+        _notificationService.Dispose();
+    }
+}
+
+public sealed class AsyncRelayCommand<T>(Func<T?, Task> executeAsync, Action<Exception>? onError = null) : System.Windows.Input.ICommand
+{
+    private readonly Func<T?, Task> _executeAsync = executeAsync ?? throw new ArgumentNullException(nameof(executeAsync));
+    private readonly Action<Exception>? _onError = onError;
+    private bool _isExecuting;
+
+    public event EventHandler? CanExecuteChanged;
+
+    public bool CanExecute(object? parameter) => !_isExecuting;
+
+    public async void Execute(object? parameter)
+    {
+        if (!CanExecute(parameter)) return;
+        _isExecuting = true;
+        CanExecuteChanged?.Invoke(this, EventArgs.Empty);
+        try
+        {
+            await _executeAsync(parameter is T typed ? typed : default);
+        }
+        catch (Exception ex)
+        {
+            _onError?.Invoke(ex);
+        }
+        finally
+        {
+            _isExecuting = false;
+            CanExecuteChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+}

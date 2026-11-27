@@ -1,0 +1,622 @@
+﻿<Window x:Class="Regain.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:Regain.Desktop.Controls"
+        xmlns:vm="clr-namespace:Regain.Desktop.ViewModels"
+        Title="Regain — Focus &amp; Screen Time"
+        Width="1040"
+        Height="780"
+        MinWidth="860"
+        MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="#070B18"
+        Foreground="#F8FAFC">
+    <Grid>
+        <Grid.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0.4,1">
+                <GradientStop Color="#060916" Offset="0" />
+                <GradientStop Color="#0C132B" Offset="0.55" />
+                <GradientStop Color="#121C3D" Offset="1" />
+            </LinearGradientBrush>
+        </Grid.Background>
+
+        <!-- Starry Night Sky Layer -->
+        <controls:StarfieldCanvas />
+
+        <Grid Margin="24,18,24,18">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Top Focus Community & Daily Progress Bar -->
+            <Border Grid.Row="0"
+                    Background="#B8101833"
+                    BorderBrush="#2E3B68"
+                    BorderThickness="1"
+                    CornerRadius="18"
+                    Padding="16,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="#251F3E" BorderBrush="#7C6BFF" BorderThickness="1" CornerRadius="10" Padding="10,4" Margin="0,0,12,0">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="8" Height="8" Fill="#10B981" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                <TextBlock Text="Focus Room (Local)" FontSize="12" FontWeight="SemiBold" Foreground="#C4B5FD" />
+                            </StackPanel>
+                        </Border>
+                        <ComboBox ItemsSource="{Binding CommunityRooms}"
+                                  SelectedItem="{Binding ActiveRoomName}"
+                                  Width="210"
+                                  FontSize="13"
+                                  Background="#111A36"
+                                  Foreground="#0F172A"
+                                  VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="#182344" CornerRadius="10" Padding="12,5" Margin="0,0,10,0">
+                            <TextBlock Text="{Binding TodayFocusedDisplay, StringFormat='Today: {0}'}"
+                                       FontSize="12.5" FontWeight="SemiBold" Foreground="#38BDF8" />
+                        </Border>
+                        <Border Background="#182344" CornerRadius="10" Padding="12,5" Margin="0,0,10,0">
+                            <TextBlock Text="{Binding DailyGoalSummary}"
+                                       FontSize="12.5" Foreground="#CBD5E1" />
+                        </Border>
+                        <Border Background="#281F1A" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="10" Padding="12,5">
+                            <TextBlock Text="{Binding StreakDisplay, StringFormat='🔥 {0}'}"
+                                       FontSize="12.5" FontWeight="SemiBold" Foreground="#FBBF24" />
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Status / Feedback Banner -->
+            <Border Grid.Row="1"
+                    Visibility="{Binding HasStatusBanner, Converter={StaticResource BoolToVis}}"
+                    Background="#1B2850"
+                    BorderBrush="#4F63A8"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="12,7"
+                    Margin="0,10,0,0">
+                <TextBlock Text="{Binding StatusBanner}" FontSize="12.5" Foreground="#E2E8F0" TextWrapping="Wrap" />
+            </Border>
+
+            <!-- Main Content Area (4 Tabs) -->
+            <Grid Grid.Row="2" Margin="0,14,0,14">
+
+                <!-- TAB 1: FOCUS DASHBOARD -->
+                <Grid x:Name="FocusTabView">
+                    <Grid.Style>
+                        <Style TargetType="Grid">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ActiveTab}" Value="Focus">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Grid.Style>
+
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.25*" />
+                        <ColumnDefinition Width="0.9*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left Column: Circular Timer + Controls -->
+                    <Border Grid.Column="0"
+                            Background="#B8101833"
+                            BorderBrush="#2A3762"
+                            BorderThickness="1"
+                            CornerRadius="24"
+                            Padding="22"
+                            Margin="0,0,12,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Timer Mode Switcher -->
+                            <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,10">
+                                <RadioButton Content="Countdown"
+                                             IsChecked="{Binding SelectedMode, Converter={StaticResource EnumEquals}, ConverterParameter=Countdown}"
+                                             IsEnabled="{Binding CanEditSetup}"
+                                             GroupName="TimerModeGroup"
+                                             Style="{StaticResource ModePillRadioStyle}"
+                                             Margin="4,0" />
+                                <RadioButton Content="Pomodoro"
+                                             IsChecked="{Binding SelectedMode, Converter={StaticResource EnumEquals}, ConverterParameter=Pomodoro}"
+                                             IsEnabled="{Binding CanEditSetup}"
+                                             GroupName="TimerModeGroup"
+                                             Style="{StaticResource ModePillRadioStyle}"
+                                             Margin="4,0" />
+                                <RadioButton Content="Stopwatch"
+                                             IsChecked="{Binding SelectedMode, Converter={StaticResource EnumEquals}, ConverterParameter=Stopwatch}"
+                                             IsEnabled="{Binding CanEditSetup}"
+                                             GroupName="TimerModeGroup"
+                                             Style="{StaticResource ModePillRadioStyle}"
+                                             Margin="4,0" />
+                            </StackPanel>
+
+                            <!-- Large Circular Timer Ring -->
+                            <Grid Grid.Row="1" Width="280" Height="280" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <controls:CircularProgressRing Progress="{Binding ProgressFraction}"
+                                                               ProgressBrush="{Binding RingAccentBrush}"
+                                                               StrokeThickness="14" />
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                    <TextBlock Text="{Binding PhaseLabel}"
+                                               HorizontalAlignment="Center"
+                                               FontSize="11.5"
+                                               FontWeight="Bold"
+                                               Foreground="#A5B4FC"
+                                               Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding FormattedTime}"
+                                               HorizontalAlignment="Center"
+                                               FontSize="54"
+                                               FontWeight="Bold"
+                                               Foreground="#F8FAFC" />
+                                    <TextBlock Text="{Binding SelectedActivity.Name, FallbackValue='Deep Focus'}"
+                                               HorizontalAlignment="Center"
+                                               FontSize="13.5"
+                                               Foreground="#94A3B8"
+                                               Margin="0,4,0,0" />
+                                    <Border Visibility="{Binding IsStrictLocked, Converter={StaticResource BoolToVis}}"
+                                            Background="#33F59E0B"
+                                            BorderBrush="#F59E0B"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="10,3"
+                                            HorizontalAlignment="Center"
+                                            Margin="0,8,0,0">
+                                        <TextBlock Text="🔒 STRICT LOCK ACTIVE" FontSize="11" FontWeight="Bold" Foreground="#FCD34D" />
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Presets & Duration Inputs -->
+                            <StackPanel Grid.Row="2" HorizontalAlignment="Center" Margin="0,8,0,14">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Visibility="{Binding IsDurationEditable, Converter={StaticResource BoolToVis}}">
+                                    <Button Content="15m" Style="{StaticResource PillButtonStyle}" Padding="12,6" Margin="3,0" Command="{Binding SelectPresetMinutesCommand}" CommandParameter="15" />
+                                    <Button Content="25m" Style="{StaticResource PillButtonStyle}" Padding="12,6" Margin="3,0" Command="{Binding SelectPresetMinutesCommand}" CommandParameter="25" />
+                                    <Button Content="45m" Style="{StaticResource PillButtonStyle}" Padding="12,6" Margin="3,0" Command="{Binding SelectPresetMinutesCommand}" CommandParameter="45" />
+                                    <Button Content="60m" Style="{StaticResource PillButtonStyle}" Padding="12,6" Margin="3,0" Command="{Binding SelectPresetMinutesCommand}" CommandParameter="60" />
+                                    <Button Content="90m" Style="{StaticResource PillButtonStyle}" Padding="12,6" Margin="3,0" Command="{Binding SelectPresetMinutesCommand}" CommandParameter="90" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+                                    <TextBlock Text="Focus (min):" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12.5" Margin="0,0,6,0" />
+                                    <TextBox Text="{Binding FocusDurationMinutes, UpdateSourceTrigger=PropertyChanged}"
+                                             IsEnabled="{Binding IsDurationEditable}"
+                                             Style="{StaticResource DarkInputStyle}"
+                                             Width="54"
+                                             TextAlignment="Center"
+                                             Margin="0,0,14,0" />
+
+                                    <TextBlock Text="Break (min):" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12.5" Margin="0,0,6,0" />
+                                    <TextBox Text="{Binding BreakDurationMinutes, UpdateSourceTrigger=PropertyChanged}"
+                                             Style="{StaticResource DarkInputStyle}"
+                                             Width="54"
+                                             TextAlignment="Center"
+                                             Margin="0,0,14,0" />
+
+                                    <CheckBox Content="Strict Lock"
+                                              IsChecked="{Binding IsStrictLockChecked}"
+                                              Foreground="#FCD34D"
+                                              VerticalAlignment="Center"
+                                              FontSize="12.5" />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- Action Controls -->
+                            <WrapPanel Grid.Row="3" HorizontalAlignment="Center" ItemHeight="42">
+                                <Button Content="▶ Start Focus"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Command="{Binding StartFocusCommand}"
+                                        Visibility="{Binding CanStart, Converter={StaticResource BoolToVis}}"
+                                        Margin="4" />
+                                <Button Content="⏸ Pause"
+                                        Style="{StaticResource PillButtonStyle}"
+                                        Command="{Binding PauseCommand}"
+                                        Visibility="{Binding CanPause, Converter={StaticResource BoolToVis}}"
+                                        Margin="4" />
+                                <Button Content="▶ Resume"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Command="{Binding ResumeCommand}"
+                                        Visibility="{Binding CanResume, Converter={StaticResource BoolToVis}}"
+                                        Margin="4" />
+                                <Button Content="☕ Take a Break"
+                                        Style="{StaticResource PillButtonStyle}"
+                                        Background="#11333B"
+                                        BorderBrush="#10B981"
+                                        Command="{Binding TakeBreakCommand}"
+                                        Visibility="{Binding CanTakeBreak, Converter={StaticResource BoolToVis}}"
+                                        Margin="4" />
+                                <Button Content="⚡ End Break &amp; Resume"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Background="#0F766E"
+                                        BorderBrush="#14B8A6"
+                                        Command="{Binding EndBreakCommand}"
+                                        Visibility="{Binding CanEndBreak, Converter={StaticResource BoolToVis}}"
+                                        Margin="4" />
+                                <Button Content="🔒 Lock Now"
+                                        Style="{StaticResource PillButtonStyle}"
+                                        Background="#3B2810"
+                                        BorderBrush="#F59E0B"
+                                        Command="{Binding LockNowCommand}"
+                                        Visibility="{Binding IsSessionActive, Converter={StaticResource BoolToVis}}"
+                                        Margin="4" />
+                                <Button Content="■ Finish &amp; Save"
+                                        Style="{StaticResource PillButtonStyle}"
+                                        Command="{Binding EndSessionEarlyCommand}"
+                                        Visibility="{Binding IsSessionActive, Converter={StaticResource BoolToVis}}"
+                                        Margin="4" />
+                                <Button Content="↺ Reset"
+                                        Style="{StaticResource PillButtonStyle}"
+                                        Command="{Binding ResetCommand}"
+                                        Visibility="{Binding CanReset, Converter={StaticResource BoolToVis}}"
+                                        Margin="4" />
+                            </WrapPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Right Column: Activity Selector, Schedule Display, Rega Mascot -->
+                    <Grid Grid.Column="1" Margin="12,0,0,0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Activity / Subject Card -->
+                        <Border Grid.Row="0"
+                                Background="#B8101833"
+                                BorderBrush="#2A3762"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="18"
+                                Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="FOCUS ACTIVITY / SUBJECT" FontSize="11.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8" />
+                                <ComboBox ItemsSource="{Binding Activities}"
+                                          SelectedItem="{Binding SelectedActivity}"
+                                          IsEnabled="{Binding CanEditSetup}"
+                                          DisplayMemberPath="Name"
+                                          FontSize="14"
+                                          Padding="8,6" />
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Text="{Binding NewActivityName, UpdateSourceTrigger=PropertyChanged}"
+                                             Style="{StaticResource DarkInputStyle}"
+                                             ToolTip="New subject or activity name"
+                                             Margin="0,0,8,0" />
+                                    <Button Grid.Column="1"
+                                            Content="+ Add"
+                                            Style="{StaticResource PillButtonStyle}"
+                                            Padding="14,7"
+                                            Command="{Binding AddActivityCommand}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Study Schedule Card -->
+                        <Border Grid.Row="1"
+                                Background="#B8101833"
+                                BorderBrush="#2A3762"
+                                BorderThickness="1"
+                                CornerRadius="20"
+                                Padding="18"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="STUDY SCHEDULE" FontSize="11.5" FontWeight="Bold" Foreground="#94A3B8" />
+                                    <TextBlock Text="{Binding ActiveScheduleSummary}"
+                                               FontSize="13.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="#E2E8F0"
+                                               TextWrapping="Wrap"
+                                               Margin="0,5,8,0" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="Manage"
+                                        Style="{StaticResource PillButtonStyle}"
+                                        Padding="14,7"
+                                        VerticalAlignment="Center"
+                                        Command="{Binding NavigateCommand}"
+                                        CommandParameter="Schedules" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Rega Mascot Area -->
+                        <Border Grid.Row="2"
+                                Background="#B8101833"
+                                BorderBrush="{Binding MascotMood, Converter={StaticResource MoodToBrush}}"
+                                BorderThickness="1.5"
+                                CornerRadius="22"
+                                Padding="20">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Text="REGA • SCREEN-TIME COMPANION"
+                                           FontSize="11.5"
+                                           FontWeight="Bold"
+                                           Foreground="#A5B4FC" />
+
+                                <Grid Grid.Row="1" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Custom Star-Owl Vector Mascot ("Rega") -->
+                                    <Canvas Width="96" Height="96" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <Ellipse Canvas.Left="6" Canvas.Top="6" Width="84" Height="84"
+                                                 Fill="#1E2852"
+                                                 Stroke="{Binding MascotMood, Converter={StaticResource MoodToBrush}}"
+                                                 StrokeThickness="3" />
+                                        <!-- Ear tufts -->
+                                        <Polygon Points="22,22 32,8 38,22" Fill="#7C6BFF" />
+                                        <Polygon Points="74,22 64,8 58,22" Fill="#7C6BFF" />
+                                        <!-- Eyes -->
+                                        <Ellipse Canvas.Left="24" Canvas.Top="34" Width="18" Height="18" Fill="#F8FAFC" />
+                                        <Ellipse Canvas.Left="54" Canvas.Top="34" Width="18" Height="18" Fill="#F8FAFC" />
+                                        <Ellipse Canvas.Left="30" Canvas.Top="40" Width="8" Height="8" Fill="#0F172A" />
+                                        <Ellipse Canvas.Left="60" Canvas.Top="40" Width="8" Height="8" Fill="#0F172A" />
+                                        <!-- Beak / Smile -->
+                                        <Polygon Points="44,54 52,54 48,62" Fill="#F59E0B" />
+                                        <!-- Star emblem on chest -->
+                                        <TextBlock Canvas.Left="41" Canvas.Top="65" Text="✦" FontSize="16" Foreground="#38BDF8" />
+                                    </Canvas>
+
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,0,0">
+                                        <TextBlock Text="{Binding MascotTitle}"
+                                                   FontSize="16"
+                                                   FontWeight="Bold"
+                                                   Foreground="#F8FAFC"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding MascotMessage}"
+                                                   FontSize="13"
+                                                   Foreground="#CBD5E1"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,6,0,0" />
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+
+                <!-- TAB 2: SCHEDULES -->
+                <Border CornerRadius="22" Background="#B8101833" BorderBrush="#2A3762" BorderThickness="1" Padding="22">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ActiveTab}" Value="Schedules">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Text="Focus Schedules" FontSize="20" FontWeight="Bold" Margin="0,0,0,12" />
+
+                        <WrapPanel Grid.Row="1" Margin="0,0,0,16">
+                            <TextBox Text="{Binding NewScheduleTitle, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource DarkInputStyle}" Width="180" Margin="0,4,8,4"
+                                     ToolTip="Schedule title (e.g. Morning JEE Prep)" />
+                            <ComboBox ItemsSource="{Binding Activities}"
+                                      SelectedItem="{Binding NewScheduleActivity}"
+                                      DisplayMemberPath="Name"
+                                      Width="150" Margin="0,4,8,4" />
+                            <TextBox Text="{Binding NewScheduleStartText}" Style="{StaticResource DarkInputStyle}" Width="70" Margin="0,4,6,4" ToolTip="Start HH:mm" />
+                            <TextBlock Text="to" VerticalAlignment="Center" Margin="2,0,6,0" Foreground="#94A3B8" />
+                            <TextBox Text="{Binding NewScheduleEndText}" Style="{StaticResource DarkInputStyle}" Width="70" Margin="0,4,10,4" ToolTip="End HH:mm" />
+                            <CheckBox Content="Auto Strict Lock" IsChecked="{Binding NewScheduleAutoStrictLock}" Foreground="#FCD34D" VerticalAlignment="Center" Margin="0,4,12,4" />
+                            <Button Content="+ Create Schedule" Style="{StaticResource PrimaryButtonStyle}" Padding="16,8" Command="{Binding AddScheduleCommand}" />
+                        </WrapPanel>
+
+                        <ListBox Grid.Row="2" ItemsSource="{Binding Schedules}" Background="Transparent" BorderThickness="0">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="Padding" Value="0,4" />
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#162044" BorderBrush="#2E3B68" BorderThickness="1" CornerRadius="14" Padding="14,10">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                                <TextBlock FontSize="12.5" Foreground="#94A3B8" Margin="0,3,0,0">
+                                                    <Run Text="{Binding ActivityName}" />
+                                                    <Run Text=" • " />
+                                                    <Run Text="{Binding TimeWindowDisplay, Mode=OneWay}" />
+                                                </TextBlock>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button Content="Load" Style="{StaticResource PillButtonStyle}" Padding="12,6" Margin="0,0,6,0"
+                                                        Command="{Binding DataContext.ApplyScheduleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}" />
+                                                <Button Content="Toggle" Style="{StaticResource PillButtonStyle}" Padding="12,6" Margin="0,0,6,0"
+                                                        Command="{Binding DataContext.ToggleScheduleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}" />
+                                                <Button Content="Delete" Style="{StaticResource PillButtonStyle}" Padding="12,6"
+                                                        Command="{Binding DataContext.DeleteScheduleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                </Border>
+
+                <!-- TAB 3: HISTORY & STATS -->
+                <Border CornerRadius="22" Background="#B8101833" BorderBrush="#2A3762" BorderThickness="1" Padding="22">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ActiveTab}" Value="History">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Text="Focus History &amp; Daily Stats" FontSize="20" FontWeight="Bold" Margin="0,0,0,12" />
+
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,14">
+                            <Border Background="#162044" CornerRadius="14" Padding="16,10" Margin="0,0,12,0">
+                                <StackPanel>
+                                    <TextBlock Text="TODAY FOCUSED" FontSize="11" Foreground="#94A3B8" />
+                                    <TextBlock Text="{Binding TodayFocusedDisplay}" FontSize="22" FontWeight="Bold" Foreground="#38BDF8" />
+                                </StackPanel>
+                            </Border>
+                            <Border Background="#162044" CornerRadius="14" Padding="16,10" Margin="0,0,12,0">
+                                <StackPanel>
+                                    <TextBlock Text="STREAK" FontSize="11" Foreground="#94A3B8" />
+                                    <TextBlock Text="{Binding StreakDisplay}" FontSize="22" FontWeight="Bold" Foreground="#FBBF24" />
+                                </StackPanel>
+                            </Border>
+                            <Border Background="#162044" CornerRadius="14" Padding="16,10">
+                                <StackPanel>
+                                    <TextBlock Text="SESSIONS LOGGED" FontSize="11" Foreground="#94A3B8" />
+                                    <TextBlock Text="{Binding RecentSessions.Count}" FontSize="22" FontWeight="Bold" Foreground="#A78BFA" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <ListBox Grid.Row="2" ItemsSource="{Binding RecentSessions}" Background="Transparent" BorderThickness="0">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="Padding" Value="0,4" />
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#162044" BorderBrush="#2E3B68" BorderThickness="1" CornerRadius="12" Padding="14,10">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock FontSize="14.5" FontWeight="SemiBold" Foreground="#F8FAFC">
+                                                    <Run Text="{Binding ActivityName}" />
+                                                    <Run Text=" • " />
+                                                    <Run Text="{Binding Mode}" />
+                                                </TextBlock>
+                                                <TextBlock Text="{Binding StartedUtc, Converter={StaticResource UtcToLocal}}" FontSize="12" Foreground="#94A3B8" Margin="0,2,0,0" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" HorizontalAlignment="Right">
+                                                <TextBlock Text="{Binding FocusedSeconds, Converter={StaticResource SecondsToDuration}, StringFormat='Focus: {0}'}"
+                                                           FontSize="13.5" FontWeight="Bold" Foreground="#10B981" HorizontalAlignment="Right" />
+                                                <TextBlock Text="{Binding Outcome}" FontSize="11.5" Foreground="#CBD5E1" HorizontalAlignment="Right" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                </Border>
+
+                <!-- TAB 4: SETTINGS -->
+                <Border CornerRadius="22" Background="#B8101833" BorderBrush="#2A3762" BorderThickness="1" Padding="24">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ActiveTab}" Value="Settings">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+
+                    <StackPanel MaxWidth="520" HorizontalAlignment="Left">
+                        <TextBlock Text="Persistent Preferences (SQLite)" FontSize="20" FontWeight="Bold" Margin="0,0,0,16" />
+
+                        <TextBlock Text="Default Focus Duration (minutes)" Foreground="#CBD5E1" Margin="0,4,0,4" />
+                        <TextBox Text="{Binding SettingsDefaultFocusMinutes}" Style="{StaticResource DarkInputStyle}" Width="120" HorizontalAlignment="Left" Margin="0,0,0,10" />
+
+                        <TextBlock Text="Default Break Duration (minutes)" Foreground="#CBD5E1" Margin="0,4,0,4" />
+                        <TextBox Text="{Binding SettingsDefaultBreakMinutes}" Style="{StaticResource DarkInputStyle}" Width="120" HorizontalAlignment="Left" Margin="0,0,0,10" />
+
+                        <TextBlock Text="Daily Focus Goal (minutes)" Foreground="#CBD5E1" Margin="0,4,0,4" />
+                        <TextBox Text="{Binding SettingsDailyGoalMinutes}" Style="{StaticResource DarkInputStyle}" Width="120" HorizontalAlignment="Left" Margin="0,0,0,10" />
+
+                        <TextBlock Text="Default Timer Mode" Foreground="#CBD5E1" Margin="0,4,0,4" />
+                        <ComboBox ItemsSource="{Binding TimerModes}" SelectedItem="{Binding SettingsDefaultMode}" Width="180" HorizontalAlignment="Left" Margin="0,0,0,12" />
+
+                        <CheckBox Content="Enable Strict Lock by default" IsChecked="{Binding SettingsStrictLockByDefault}" Foreground="#F8FAFC" Margin="0,6" />
+                        <CheckBox Content="Play sound alert when focus or break ends" IsChecked="{Binding SettingsPlaySound}" Foreground="#F8FAFC" Margin="0,6" />
+                        <CheckBox Content="Minimize window to System Tray (timer keeps running either way)" IsChecked="{Binding SettingsMinimizeToTray}" Foreground="#F8FAFC" Margin="0,6,0,16" />
+
+                        <Button Content="Save Settings" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Command="{Binding SaveSettingsCommand}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Bottom Navigation Bar -->
+            <Border Grid.Row="3"
+                    Background="#CC101833"
+                    BorderBrush="#2E3B68"
+                    BorderThickness="1"
+                    CornerRadius="18"
+                    Padding="10,8">
+                <UniformGrid Columns="4">
+                    <Button Content="✦ Focus" Style="{StaticResource PillButtonStyle}" Margin="4,0" Command="{Binding NavigateCommand}" CommandParameter="Focus" />
+                    <Button Content="🗓 Schedules" Style="{StaticResource PillButtonStyle}" Margin="4,0" Command="{Binding NavigateCommand}" CommandParameter="Schedules" />
+                    <Button Content="📊 History &amp; Stats" Style="{StaticResource PillButtonStyle}" Margin="4,0" Command="{Binding NavigateCommand}" CommandParameter="History" />
+                    <Button Content="⚙ Settings" Style="{StaticResource PillButtonStyle}" Margin="4,0" Command="{Binding NavigateCommand}" CommandParameter="Settings" />
+                </UniformGrid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
